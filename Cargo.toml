@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/nucleo", "crates/app", "crates/informe-pdf", "crates/verificacion", "crates/verificado"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# El motor, fijado a un tag. Para trabajar con una copia local: scripts/motor-local.ps1.
+[workspace.dependencies]
+chatcog = { git = "https://github.com/juanfernandezzz/chatcog", tag = "v0.1.0" }
+
+# D97: Verus pone cfg(verus_only) al verificar crates/verificado; cargo no lo conoce.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+
+# D20: achica el binario con typst. panic queda en unwind: informe-pdf usa catch_unwind.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

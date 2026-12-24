@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Autoprueba: ronda</title></head>
+<body>
+  <!-- La página de un investigador para PruebaRonda.cs: chat, compositor de textarea y adjunto. Con ?sucio=1 la conversación
+       "nueva" llega con un mensaje, como un proveedor que arrastra el chat anterior. -->
+  <main id="chat"></main>
+  <textarea id="compositor" rows="6" cols="60"></textarea>
+  <input type="file" id="adjunto">
+  <output id="archivo"></output>
+  <output id="archivos"></output>
+  <!-- ESC-014 (ADR-0011): el botón de enviar de cada proveedor según su spec de prueba: #enviar, el div de DeepSeek o
+       el Enter de Kimi. Cuenta los envíos en data-clics y anota la vía en data-via; con data-tragar="1" no envía nada,
+       como una página que ignora el clic. -->
+  <button id="enviar" type="button">Enviar</button>
+  <div id="enviar-div" role="button" tabindex="0">Enviar</div>
+  <!-- PART-059 (AC6): el avatar de Muse, que hay que pulsar antes de enviar (antesDeEnviar de su spec). -->
+  <div id="avatar" role="button" tabindex="0">Avatar</div>
+  <script>
+    function enviarPagina(via) {
+      const b = document.body;
+      b.dataset.clics = String(Number(b.dataset.clics || 0) + 1);
+      b.dataset.via = b.dataset.despierto === "1" ? "avatar+" + via : via;
+      if (b.dataset.tragar === "1") return;
+      const c = document.getElementById("compositor");
+      const u = document.createElement("div");
+      u.className = "usuario";
+      u.textContent = c.value;
+      document.getElementById("chat").append(u);
+      c.value = "";
+      if (!document.getElementById("detener")) {
+        const d = document.createElement("button");
+        d.id = "detener";
+        document.body.append(d);
+      }
+    }
+    document.getElementById("enviar").addEventListener("click", () => enviarPagina("boton"));
+    document.getElementById("enviar-div").addEventListener("click", () => enviarPagina("div"));
+    document.getElementById("avatar").addEventListener("click", () => { document.body.dataset.despierto = "1"; });
+    document.getElementById("compositor").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviarPagina("enter"); }
+    });
+    // PART-067 (AC6): un compositor que agrega un espacio después de «(», como el chip que ChatGPT hace con cada enlace.
+    if (new URLSearchParams(location.search).get("chip") === "1") {
+      document.getElementById("compositor").addEventListener("input", (e) => {
+        e.target.value = e.target.value.replace(/\((?=\S)/g, "( ");
+      });
+    }
+    if (new URLSearchParams(location.search).get("sucio") === "1") {
+      const r = document.createElement("div");
+      r.className = "respuesta";
+      r.textContent = "Mensaje que quedó del chat anterior.";
+      document.getElementById("chat").append(r);
+    }
+    // PART-051 (CAP-017, CAP-018): lo que la última respuesta trae aparte. «exito»: una imagen de 200 × 200, un ícono
+    // de 16 × 16 que no se guarda, un botón que descarga un PDF y un botón de fuentes. «cuelga»: una imagen y un botón
+    // de descarga que nunca entrega nada.
+    function binariosDePrueba(modo) {
+      const resp = [...document.querySelectorAll(".respuesta")].pop();
+      const imagen = (lado, color) => {
+        const c = document.createElement("canvas");
+        c.width = c.height = lado;
+        const g = c.getContext("2d");
+        g.fillStyle = color;
+        g.fillRect(0, 0, lado, lado);
+        g.fillStyle = "#fff";
+        g.fillRect(lado / 4, lado / 4, lado / 2, lado / 2);
+        const i = document.createElement("img");
+        i.src = c.toDataURL("image/png");
+        resp.append(i);
+      };
+      const pdf = new Blob(["%PDF-1.4\n%prueba de ResearchCouncil\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n"], { type: "application/pdf" });
+      const boton = (clase, etiqueta, accion) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = clase;
+        b.setAttribute("aria-label", etiqueta);
+        b.addEventListener("click", accion);
+        resp.append(b);
+      };
+      const descargar = (blob, nombre) => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = nombre;
+        document.body.append(a);
+        a.click();
+        a.remove();
+      };
+      if (modo === "exito") {
+        imagen(200, "#2a6");
+        // PART-052 (causa medida en Grok): la imagen está en otro origen y responde 403 sin las cookies de la cuenta.
+        const conCookies = resp.querySelector("img").src;
+        const original = window.fetch;
+        window.fetch = (u, o) =>
+          String(u) === conCookies && !(o && o.credentials === "include")
+            ? Promise.resolve(new Response("", { status: 403 }))
+            : original(u, o);
+        imagen(16, "#a26");
+        boton("bajar", "Descargar PDF", () => descargar(pdf, "informe.pdf"));
+        const lista = document.createElement("div");
+        lista.id = "lista-fuentes";
+        lista.hidden = true;
+        lista.innerHTML = '<a href="https://ejemplo.org/a">Fuente A</a><a href="https://ejemplo.org/b">Fuente B</a>';
+        document.body.append(lista);
+        boton("fuentes", "Fuentes", () => { lista.hidden = !lista.hidden; });
+      } else if (modo === "glm") {
+        // PART-060 (AC2): la respuesta de GLM medida en J1: las tarjetas de archivo
+        // fuera del mensaje y dentro de .chat-assistant, cada una con su menú «More» (aria-haspopup) que abre con
+        // pointerdown, como el de radix, en un portal al final del body, y su «Download» con el ícono.
+        const turno = document.createElement("div");
+        turno.className = "chat-assistant";
+        resp.before(turno);
+        turno.append(resp);
+        const ul = document.createElement("ul");
+        ul.className = "not-prose";
+        turno.append(ul);
+        const tarjeta = (nombre, blob) => {
+          const li = document.createElement("li");
+          li.append(nombre);
+          const mas = document.createElement("button");
+          mas.type = "button";
+          mas.setAttribute("aria-haspopup", "menu");
+          mas.setAttribute("aria-label", "More " + nombre);
+          mas.addEventListener("pointerdown", () => {
+            const menu = document.createElement("div");
+            menu.setAttribute("role", "menu");
+            menu.innerHTML = '<div role="menuitem"><svg data-icon="download-16"></svg>Download</div><div role="menuitem"><svg data-icon="eye-16"></svg>Preview</div>';
+            menu.firstChild.addEventListener("click", () => {
+              menu.remove();
+              blob().then((b) => descargar(b, nombre));
+            });
+            document.body.append(menu);
+          });
+          li.append(mas);
+          ul.append(li);
+        };
+        tarjeta("grafico.png", () => new Promise((listo) => {
+          const c = document.createElement("canvas");
+          c.width = c.height = 200;
+          const g = c.getContext("2d");
+          g.fillStyle = "#2a6";
+          g.fillRect(0, 0, 200, 200);
+          c.toBlob(listo, "image/png");
+        }));
+        tarjeta("paquete.zip", () => Promise.resolve(new Blob(["PK\x03\x04\x14\x00zip del redactor"], { type: "application/zip" })));
+      } else {
+        // PART-052 (CAP-017, AC 3 y 4): una descarga que empieza a los 3,5 s, una que llega enseguida y dos que
+        // nunca empiezan, con los techos de prueba.
+        imagen(200, "#26a");
+        boton("bajar", "Descargar tarde", () => setTimeout(() => descargar(pdf, "tarde.pdf"), 3500));
+        boton("bajar", "Descargar MD", () => descargar(new Blob(["| censo | población |\n"], { type: "text/markdown" }), "tabla.md"));
+        // PART-053 (AC1, AC5): un ZIP y un SVG con código se capturan pero no pasan a las etapas.
+        boton("bajar", "Descargar ZIP", () => descargar(new Blob(["PK\x03\x04\x14\x00zip de prueba"], { type: "application/zip" }), "paquete.zip"));
+        boton("bajar", "Descargar SVG", () => descargar(new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)<\/script></svg>'], { type: "image/svg+xml" }), "grafico.svg"));
+        boton("bajar", "Descargar lento 1", () => {});
+        boton("bajar", "Descargar lento 2", () => {});
+      }
+      return "ok";
+    }
+    // Lo que el input recibió, para que la prueba lo compare con el archivo que adjuntó la app.
+    document.getElementById("adjunto").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      document.getElementById("archivo").textContent = f ? f.name + "|" + f.size : "";
+    });
+    // Lo que se soltó encima, como un arrastre del mouse: así adjunta la app en Windows (Paneles.Adjuntar).
+    document.addEventListener("dragover", (e) => e.preventDefault());
+    document.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer.files[0];
+      document.getElementById("archivo").textContent = f ? f.name + "|" + f.size : "";
+      // PART-053: todos los del arrastre, en orden, para contar los archivos de las respuestas.
+      document.getElementById("archivos").textContent = Array.from(e.dataTransfer.files, (x) => x.name + "|" + x.size).join(",");
+    });
+  </script>
+</body>
+</html>

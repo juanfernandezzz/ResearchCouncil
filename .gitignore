@@ -1,0 +1,3 @@
+.cargo/
+target/
+.claude/settings.local.json
