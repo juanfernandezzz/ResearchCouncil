@@ -309,6 +309,13 @@ fn compilar(
         ")
 ",
     );
+    componer(fuente, imagenes)
+}
+
+fn componer(
+    fuente: String,
+    imagenes: HashMap<String, Bytes>,
+) -> Result<typst_layout::PagedDocument, String> {
     let id = RootedPath::new(
         VirtualRoot::Project,
         VirtualPath::new("informe.typ").map_err(|e| e.to_string())?,
@@ -386,6 +393,63 @@ fn pdf_bytes_en(markdown: &Text, titulo: &str, carpeta: Option<&Path>) -> Result
     })
 }
 
+// Sin pie, justificado, guiones ni ligaduras: en el PDF solo está el texto, y quien lo extrae lee cada letra suelta.
+const PREAMBULO_DE_TEXTO: &str = r##"#set page(paper: "us-letter", margin: 2cm)
+#set text(font: ("Libertinus Serif", "DejaVu Sans Mono"), size: 10pt, hyphenate: false, ligatures: false)
+#set par(leading: 0.5em, spacing: 0.5em)
+"##;
+
+/// typst corta en los espacios, los guiones y las barras. Una palabra más larga que el renglón se corta aquí: lo que
+/// se sale de la hoja no se lee.
+fn renglones(linea: &str, fuera: &mut String) {
+    // shortcut: 70 letras de ancho medio caben en el renglón; medir el ancho si aparece una que se salga.
+    const CABEN: usize = 70;
+    let (mut desde, mut seguidas) = (0, 0);
+    for (i, c) in linea.char_indices() {
+        if seguidas == CABEN {
+            texto(&linea[desde..i], fuera);
+            fuera.push_str("#linebreak()");
+            (desde, seguidas) = (i, 0);
+        }
+        seguidas = if c.is_whitespace() || matches!(c, '-' | '/') {
+            0
+        } else {
+            seguidas + 1
+        };
+    }
+    texto(&linea[desde..], fuera);
+}
+
+/// PART-075 (OPE-020): el mismo texto en PDF, tal cual, para una página que solo recibe PDF. Cada línea es un
+/// párrafo, así que una marca queda entera en la suya.
+pub fn pdf_de_texto(t: &Text) -> Result<Vec<u8>, String> {
+    let t = t.to_string_lossy();
+    let mut fuente = String::with_capacity(t.len() * 2);
+    fuente.push_str(PREAMBULO_DE_TEXTO);
+    for linea in t.lines() {
+        if linea.is_empty() {
+            fuente.push_str("#v(0.5em)");
+        } else {
+            // Un PDF no tiene tabuladores: sin espacios, las palabras que separan quedarían pegadas.
+            renglones(&linea.replace('\t', "    "), &mut fuente);
+        }
+        fuente.push_str("\n\n");
+    }
+    protegido(|| {
+        let documento = componer(fuente, HashMap::new())?;
+        typst_pdf::pdf(&documento, &typst_pdf::PdfOptions::default()).map_err(|e| mensajes(&e))
+    })
+}
+
+/// OPE-020: los bytes del archivo que se adjunta: un PDF si su nombre termina en .pdf; si no, el texto tal cual.
+pub fn bytes_del_adjunto(ruta: &Path, cuerpo: &Text) -> Result<Vec<u8>, String> {
+    if ruta.extension().is_some_and(|e| e == "pdf") {
+        pdf_de_texto(cuerpo)
+    } else {
+        Ok(cuerpo.to_string_lossy().into_owned().into_bytes())
+    }
+}
+
 /// El puerto PDF del núcleo con typst. Un PDF que ya existe no se pisa: es un dato de investigación.
 pub struct PdfTypst;
 
@@ -442,7 +506,12 @@ mod pruebas {
                 _: &Paint<'a>,
                 _: &GlyphDrawMode,
             ) {
-                let y = ((t * de_glifo).as_coeffs()[5] * 10.0).round() as i64;
+                let [.., x, y] = (t * de_glifo).as_coeffs();
+                // Lo que cae fuera de la hoja no lo lee nadie.
+                if !(0.0..612.0).contains(&x) {
+                    return;
+                }
+                let y = (y * 10.0).round() as i64;
                 if self.renglon.replace(y).is_some_and(|antes| antes != y) {
                     self.texto.push('\n');
                 }
@@ -489,6 +558,79 @@ mod pruebas {
         for l in lineas {
             assert!(seguido.contains(l), "falta «{l}» en:\n{leido}");
         }
+    }
+
+    /// El archivo de una revisión de pares de unos 110.000 caracteres, con sus marcas y con lo que Markdown y typst
+    /// interpretarían.
+    fn cuerpo_de_una_revision() -> (Text, Vec<String>) {
+        const TROZO: &str = "=== P1 ===\n\n# Título con #let x = 1 y #image(\"/x\")\n\n\
+            * Un punto con *énfasis*, _bajo_, $x^2$ y 5 $ de costo\n    - sangrado, `código` y \\ barra \\\\ doble\n\n\
+            Según ▮▮▮ (2020), <b>p < 0,05</b> & n > 30 @autor <etiqueta> [1]: \"cita\" 'simple' ~ -- --- ... fi ffi\n\
+            | Autor | Año |\n|---|---|\n| Peña & Łukasz | 2021 |\n```\n#include \"/x\"\n```\n// comentario /* y otro */\n\
+            https://doi.org/10.1000/un-identificador-muy-largo/que-no-cabe-en-un-solo-renglon-del-pdf/porque-pasa-de-los-ciento-veinte-caracteres?y=1&z=2#sec\n\
+            Los adultos sanos que tomaron melatonina adelantaron el inicio del sueño según los tres estudios citados, con una diferencia media de siete minutos ✓ y una calidad baja ✗ → α β ≤ ≥.\n\
+            Autor\tAño\tn\nLARGO\n";
+        // Una palabra que no cabe en un renglón, como un base64.
+        let trozo = TROZO.replace("LARGO", &"MIIBIjANBgkqhkiG9w0BAQEF".repeat(12));
+        let cuerpo = trozo.repeat(110_000usize.div_ceil(trozo.chars().count()));
+        let (con_marcas, mut marcas) = nucleo::revision_pares::insertar_marcas_intercaladas(
+            &Text::from(cuerpo),
+            "0a1b2c3d-1111-4222-8333-444455556666",
+            nucleo::revision_pares::INTERVALO_MARCA,
+        );
+        let fin = "[[CC-MARCA-FIN-0a1b2c3d-1111-4222-8333-444455556666]]";
+        marcas.push(fin.into());
+        let t = format!("{}\n{fin}\n", con_marcas.to_string_lossy());
+        (Text::from(t), marcas)
+    }
+
+    // PART-075 (AC4, OPE-020): el PDF trae el mismo texto, sin interpretar nada, y cada marca entera en su línea.
+    #[test]
+    fn el_pdf_de_una_revision_trae_el_mismo_texto_y_todas_las_marcas() {
+        let (cuerpo, marcas) = cuerpo_de_una_revision();
+        let t0 = std::time::Instant::now();
+        let pdf = pdf_de_texto(&cuerpo).unwrap();
+        let (ms, kb) = (t0.elapsed().as_millis(), pdf.len().div_ceil(1000));
+        let n = cuerpo.len_utf16();
+        println!("{n} caracteres, {} marcas: {ms} ms, {kb} KB", marcas.len());
+        assert!(n >= 110_000);
+        let leido = texto_de(pdf);
+        let sin_cortes = |t: &str| t.replace('\n', "");
+        // Un PDF no tiene tabuladores: van como cuatro espacios.
+        let original = cuerpo.to_string_lossy().replace('\t', "    ");
+        let (esperado, llego) = (sin_cortes(&original), sin_cortes(&leido));
+        let distinto = esperado
+            .chars()
+            .zip(llego.chars())
+            .position(|(a, b)| a != b);
+        let cerca = |t: &str| {
+            t.chars()
+                .skip(distinto.unwrap_or(0).saturating_sub(20))
+                .take(60)
+                .collect::<String>()
+        };
+        assert!(
+            esperado == llego,
+            "distinto en {distinto:?}: «{}» llegó «{}»",
+            cerca(&esperado),
+            cerca(&llego)
+        );
+        let en_su_linea: Vec<&str> = leido
+            .lines()
+            .filter(|l| l.contains("CC-MARCA") || l.contains("]]"))
+            .collect();
+        assert_eq!(en_su_linea, marcas);
+    }
+
+    // OPE-020: el nombre decide el formato, y el mismo cuerpo da siempre los mismos bytes: su sha256 va al registro.
+    #[test]
+    fn el_archivo_adjunto_es_el_texto_o_su_pdf_segun_su_nombre() {
+        let cuerpo = Text::from("línea 1\r\n#línea 2 🧪");
+        let en = |nombre: &str| bytes_del_adjunto(Path::new(nombre), &cuerpo).unwrap();
+        assert_eq!(en("respuestas-1.txt"), cuerpo.to_string_lossy().as_bytes());
+        let pdf = en("respuestas-1.pdf");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert_eq!(pdf, en("respuestas-1.pdf"));
     }
 
     // INF-014: cada página mide 612 x 792 pt.

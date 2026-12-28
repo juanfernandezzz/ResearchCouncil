@@ -176,7 +176,7 @@ Propósito: mostrar la ronda por etapas con el estado de cada panel, dar navegac
 
 ### IFZ-025 · La página se ve velada detrás de un menú o un diálogo (PART-059)
 - Qué hace: al abrir «Más…», «Ronda…», un diálogo o el cajón, la app toma una captura de la página visible, la esconde y muestra la captura reducida y estirada bajo un velo oscuro translúcido; al cerrar, la página vuelve y la captura se libera. Mientras hay un menú, un diálogo o el cajón abierto, ninguna página vuelve al frente, y un clic en la lista o en el velo cierra la capa primero.
-- Condición y resultado observable: con MiniMax a la vista, «Ronda…» abre su menú sobre MiniMax velado, y «Enviar a todos» muestra su ventana «Sí, enviar».
+- Condición y resultado observable: con Consensus a la vista, «Ronda…» abre su menú sobre Consensus velado, y «Enviar a todos» muestra su ventana «Sí, enviar».
 - Fuente: pedido de Juan del 2026-12-18 (D92.7); incidentes de D92.2 y D92.3.
 - Prueba: automática — pruebaronda: con un panel a la vista, cada menú, cada diálogo y el cajón quedan visibles y reciben el clic, y ningún panel está al frente; medición en bench/resultados/velo-59.json.
 - Plataforma: Windows; las demás, en la segunda pasada.

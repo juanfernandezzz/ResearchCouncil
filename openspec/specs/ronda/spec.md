@@ -129,8 +129,8 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 ## Invariantes
 
 ### RON-018 · Clases investigador y operador
-- Qué hace: cada proveedor trae en specs.json su «clase», «investigador» u «operador». Los siete Elegir de investigadores ofrecen solo los de clase investigador y los de integrador, verificadores y redactor solo los de clase operador; uno sin clase puede ir en cualquier lugar. Los investigadores por defecto son chatgpt, claude, gemini, grok, mistral, muse y minimax (MiniMax reemplaza a Perplexity, que pasa a operador) (PART-055).
-- Condición y resultado observable: con el teclado, el Elegir del investigador 1 no ofrece a DeepSeek y el del integrador no ofrece a ChatGPT; en la primera apertura MiniMax es el investigador 7.
+- Qué hace: cada proveedor trae en datos/proveedores.json su «clase», «investigador» u «operador». Los siete Elegir de investigadores ofrecen solo los de clase investigador y los de integrador, verificadores y redactor solo los de clase operador; uno sin clase puede ir en cualquier lugar. Los investigadores por defecto son chatgpt, gemini, claude, grok, mistral, muse y consensus. Si un investigador guardado ya no existe, su lugar lo toma el primero de los de defecto que no esté en uso (PART-055, PART-075).
+- Condición y resultado observable: con el teclado, el Elegir del investigador 1 no ofrece a DeepSeek y el del integrador no ofrece a ChatGPT; Consensus es el investigador 7 en la primera apertura y también con una selección guardada que nombra a un proveedor que ya no existe.
 - Fuente: crates/nucleo/src/datos.rs (ids_de_clase) ; crates/nucleo/src/ronda.rs (INVESTIGADORES_POR_DEFECTO) ; crates/app/src/interfaz.rs (ids_inv, ids_op)
 - Prueba: `ronda` y `datos` de crates/nucleo ; pruebainterfaz «con el teclado, cada Elegir recorre solo los de su clase» y «los siete Elegir…»
 - Plataforma: ambas

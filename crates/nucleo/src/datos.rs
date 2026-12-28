@@ -95,8 +95,17 @@ pub fn ids_de_specs(specs: &str) -> Vec<String> {
 /// PART-030: una spec con `"enLaRonda": false` es solo un panel (Muse): no entra en la selección, los roles
 /// ni el pool de la ronda.
 fn en_la_ronda(specs: &str, id: &str) -> bool {
-    !matches!(spec(specs, id), Some(Value::Object(o))
-        if o.iter().any(|(k, v)| k.as_str() == Some("enLaRonda") && *v == Value::Bool(false)))
+    !dice(specs, id, "enLaRonda", false)
+}
+
+/// PART-075 (OPE-022): con `"citaConSuDominio": true`, sus enlaces a su propia página son citas: se tapan y no bloquean.
+pub fn cita_con_su_dominio(specs: &str, id: &str) -> bool {
+    dice(specs, id, "citaConSuDominio", true)
+}
+
+fn dice(specs: &str, id: &str, clave: &str, valor: bool) -> bool {
+    matches!(spec(specs, id), Some(Value::Object(o))
+        if o.iter().any(|(k, v)| k.as_str() == Some(clave) && *v == Value::Bool(valor)))
 }
 
 /// Los proveedores que pueden estar en una ronda: los de las specs menos los que son solo panel.
@@ -172,7 +181,7 @@ mod pruebas {
     fn los_proveedores_salen_de_las_specs_en_el_orden_del_pool() {
         // Muse es el proveedor 11; desde PART-044 entra en la ronda como los demás.
         let mut todos = crate::revision_pares::CONOCIDOS.map(String::from).to_vec();
-        todos.extend(["muse".into(), "minimax".into()]);
+        todos.extend(["muse".into(), "consensus".into()]);
         assert_eq!(ids_de_specs(&SPECS_JSON), todos);
         assert_eq!(ids_de_la_ronda(&SPECS_JSON), todos);
         assert!(ids_solo_panel(&SPECS_JSON).is_empty());
@@ -196,7 +205,7 @@ mod pruebas {
                 "deepseek",
                 "perplexity",
                 "muse",
-                "minimax"
+                "consensus"
             ]
         );
         let panel = r#"{"specs":{"x":{"enLaRonda":false},"nuevo":{},"glm":{}}}"#;
@@ -342,14 +351,15 @@ mod pruebas {
         assert_eq!(bloque("PLANTILLA"), bloque("PLANTILLA_CON_ARCHIVO"));
     }
 
-    // PART-058 (AC6): «M4», el modelo con que firma MiniMax, lo delata.
+    // PART-075 (OPE-018): a Consensus lo delatan su dominio y sus nombres compuestos, no la palabra sola, que es común
+    // en títulos en inglés.
     #[test]
-    fn m4_delata_a_minimax() {
-        assert!(
-            terminos_de(&SPECS_JSON, "minimax")
-                .iter()
-                .any(|t| t == "M4")
-        );
+    fn a_consensus_lo_delatan_sus_nombres_compuestos_y_no_la_palabra_sola() {
+        let t = terminos_de(&SPECS_JSON, "consensus");
+        for nombre in ["Consensus.app", "Consensus AI"] {
+            assert!(t.iter().any(|x| x == nombre), "{nombre}");
+        }
+        assert!(t.iter().all(|x| !x.eq_ignore_ascii_case("consensus")));
     }
 
     // PART-053 (AC5): el código que da la spec se dice con el texto de siempre.
@@ -394,8 +404,11 @@ mod pruebas {
             );
         }
         assert_eq!(
-            dominios_de(&SPECS_JSON, "minimax"),
-            ["matrix-internal.oss-us-east-1.aliyuncs.com"]
+            dominios_de(
+                r#"{"specs":{"x":{"dominios":["archivos.x-cdn.example"]}}}"#,
+                "x"
+            ),
+            ["archivos.x-cdn.example"]
         );
     }
 

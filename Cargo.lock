@@ -844,8 +844,8 @@ dependencies = [
 
 [[package]]
 name = "chatcog"
-version = "0.1.0"
-source = "git+https://github.com/juanfernandezzz/chatcog?tag=v0.1.0#00cddbadba725fec4dfe3123d9551742fc8eaefd"
+version = "0.1.1"
+source = "git+https://github.com/juanfernandezzz/ChatCOG?rev=83939d7718e0cdce6b7ecddb298a7e01a44964fe#83939d7718e0cdce6b7ecddb298a7e01a44964fe"
 dependencies = [
  "chatcog-verified",
  "webview2-com",
@@ -855,8 +855,8 @@ dependencies = [
 
 [[package]]
 name = "chatcog-verified"
-version = "0.1.0"
-source = "git+https://github.com/juanfernandezzz/chatcog?tag=v0.1.0#00cddbadba725fec4dfe3123d9551742fc8eaefd"
+version = "0.1.1"
+source = "git+https://github.com/juanfernandezzz/ChatCOG?rev=83939d7718e0cdce6b7ecddb298a7e01a44964fe#83939d7718e0cdce6b7ecddb298a7e01a44964fe"
 dependencies = [
  "vstd",
 ]

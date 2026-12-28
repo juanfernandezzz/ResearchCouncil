@@ -17,28 +17,49 @@ pub struct Delatores {
     terminos: Vec<String>,
     ids: Vec<String>,
     dominios: Vec<String>,
+    /// PART-075 (OPE-022): los dominios con que un investigador cita («citaConSuDominio»): se tapan en vez de bloquear.
+    dominios_de_cita: Vec<String>,
+    /// PART-075 (OPE-018): de un investigador cuyo nombre solo no está en sus «terminos» (es una palabra común), sus
+    /// términos: en la query de una URL lo delatan ellos y no su id.
+    nombres_compuestos: Vec<String>,
 }
 
 impl Delatores {
     pub fn de_la_ronda(specs: &str, investigadores: &[&str]) -> Self {
         let mut terminos = Vec::new();
         let mut dominios = Vec::new();
-        for id in investigadores {
+        let mut ids = Vec::new();
+        let mut dominios_de_cita = Vec::new();
+        let mut nombres_compuestos = Vec::new();
+        for &id in investigadores {
             let propios = datos::terminos_de(specs, id);
             // PART-057 (AC4): sin «terminos» se tapa al menos su nombre visible.
             if propios.is_empty() {
                 terminos.push(chatcog::specs::provider_name(id));
             }
+            if propios.is_empty() || propios.iter().any(|t| t.eq_ignore_ascii_case(id)) {
+                ids.push(id);
+            } else {
+                nombres_compuestos.extend(propios.iter().cloned());
+            }
             terminos.extend(propios);
-            dominios.extend(chatcog::specs::url(specs, id).map(|url| {
-                let h = host_de(&u(&url));
-                String::from_utf16_lossy(&h)
-            }));
-            dominios.extend(datos::dominios_de(specs, id));
+            let suyos: Vec<String> = chatcog::specs::url(specs, id)
+                .map(|url| String::from_utf16_lossy(&host_de(&u(&url))))
+                .into_iter()
+                .chain(datos::dominios_de(specs, id))
+                .collect();
+            if datos::cita_con_su_dominio(specs, id) {
+                dominios_de_cita.extend(suyos.iter().cloned());
+            }
+            dominios.extend(suyos);
         }
         let terminos: Vec<&str> = terminos.iter().map(String::as_str).collect();
         let dominios: Vec<&str> = dominios.iter().map(String::as_str).collect();
-        Self::con(&terminos, investigadores, &dominios)
+        Self {
+            dominios_de_cita,
+            nombres_compuestos,
+            ..Self::con(&terminos, &ids, &dominios)
+        }
     }
 
     /// Los términos, los largos primero.
@@ -64,6 +85,7 @@ impl Delatores {
             terminos,
             ids: ids.iter().map(|s| s.to_string()).collect(),
             dominios,
+            ..Self::default()
         }
     }
 }
@@ -216,6 +238,12 @@ pub(crate) fn tapar(t: &[u16], d: &Delatores) -> (Vec<u16>, usize) {
     let token = u(TOKEN_REDACCION);
     let (mut s, mut cuenta, mut i) = (Vec::with_capacity(t.len()), 0, 0);
     while i < t.len() {
+        if let Some((cita, largo)) = cita_propia(&t[i..], d) {
+            s.extend(cita);
+            cuenta += 1;
+            i += largo;
+            continue;
+        }
         let termino = if hay_letra_o_numero_antes(t, i) {
             None
         } else {
@@ -234,6 +262,48 @@ pub(crate) fn tapar(t: &[u16], d: &Delatores) -> (Vec<u16>, usize) {
         }
     }
     (s, cuenta)
+}
+
+/// PART-075 (OPE-022): si {t} empieza con un enlace al dominio con que cita un investigador, ese enlace sin su dominio
+/// ni su query, y cuánto ocupa el original.
+fn cita_propia(t: &[u16], d: &Delatores) -> Option<(Vec<u16>, usize)> {
+    if d.dominios_de_cita.is_empty() {
+        return None;
+    }
+    let prefijo = largo_prefijo_http(t, 0);
+    if prefijo == 0 {
+        return None;
+    }
+    let es = |c: u16, signos: &str| {
+        char::from_u32(c as u32).is_some_and(|c| signos.contains(c) || es_blanco(c))
+    };
+    // El enlace termina en un blanco o en el signo que lo encierra, y sin la puntuación que cierra la frase.
+    let fin = t
+        .iter()
+        .position(|&c| es(c, ")]}>«»“”<\"|`*"))
+        .unwrap_or(t.len());
+    let fin = t[..fin].iter().rposition(|&c| !es(c, ".,;:!'"))? + 1;
+    let host = host_de(&t[..fin]);
+    if !d
+        .dominios_de_cita
+        .iter()
+        .any(|x| host == u(x) || host.ends_with(&u(&format!(".{x}"))))
+    {
+        return None;
+    }
+    let resto = &t[prefijo + host.len()..fin];
+    let query = resto.iter().position(|&c| c == b'?' as u16);
+    let sigue = query.and_then(|q| {
+        resto[q..]
+            .iter()
+            .position(|&c| c == b'#' as u16)
+            .map(|h| q + h)
+    });
+    let mut s = t[..prefijo].to_vec();
+    s.extend(u(TOKEN_REDACCION));
+    s.extend_from_slice(&resto[..query.unwrap_or(resto.len())]);
+    s.extend_from_slice(sigue.map_or(&[][..], |h| &resto[h..]));
+    Some((s, fin))
 }
 
 fn coincide_en(t: &[u16], i: usize, termino: &[u16]) -> bool {
@@ -420,6 +490,7 @@ fn fugas(t: &[u16], d: &Delatores) -> Vec<Vec<u16>> {
                         buscar(&query, &u(id), 0).is_some()
                     }
                 }))
+            || nombra_compuesto(&query, d)
         {
             fugas.push(url.to_vec());
         }
@@ -539,6 +610,20 @@ fn nombra_a_muse(query: &[u16]) -> bool {
     })
 }
 
+/// PART-075 (OPE-018): en la query, «consensus+ai», «consensus%20ai» y «consensus-ai» son «Consensus AI».
+fn nombra_compuesto(query: &[u16], d: &Delatores) -> bool {
+    let mut q = partir(query, &u("%20")).join(&(b' ' as u16));
+    for c in &mut q {
+        if b"+-_".iter().any(|&s| *c == s as u16) {
+            *c = b' ' as u16;
+        }
+    }
+    d.nombres_compuestos.iter().any(|x| {
+        let x = u(x);
+        (0..q.len()).any(|i| !hay_letra_o_numero_antes(&q, i) && coincide_en(&q, i, &x))
+    })
+}
+
 fn query_de(url: &[u16]) -> Vec<u16> {
     let Some(q) = url.iter().position(|&c| c == b'?' as u16) else {
         return Vec::new();
@@ -570,7 +655,10 @@ fn cuerpo_con_fuentes(texto: &[u16], urls: &[Text], d: &Delatores) -> Result<Vec
         cuerpo.extend(u("\n\nFuentes citadas:"));
         for url in urls {
             cuerpo.extend(u("\n- "));
-            cuerpo.extend(limpiar_query(&url.to_utf16()));
+            let limpia = limpiar_query(&url.to_utf16());
+            let (cita, largo) = cita_propia(&limpia, d).unwrap_or_default();
+            cuerpo.extend(cita);
+            cuerpo.extend_from_slice(&limpia[largo..]);
         }
     }
     let f = fugas(&cuerpo, d);
@@ -1241,15 +1329,9 @@ mod pruebas {
             ),
             1
         );
-        // MiniMax: el host de las imágenes que publica su agente.
-        let d = Delatores::de_la_ronda(&datos::SPECS_JSON, &["minimax"]);
-        assert_eq!(
-            f(
-                "https://matrix-internal.oss-us-east-1.aliyuncs.com/a/b.png",
-                &d
-            ),
-            1
-        );
+        // Sin tapar antes, un enlace a la página de Consensus bloquea como los demás.
+        let d = Delatores::de_la_ronda(&datos::SPECS_JSON, &["consensus"]);
+        assert_eq!(f("https://consensus.app/papers/a/b.png", &d), 1);
     }
 
     // PART-057 (AC4): un investigador sin «terminos» en specs.json tapa al menos su nombre visible.
@@ -1464,6 +1546,96 @@ mod pruebas {
         assert!(armar_cuerpo_con_fuentes(&t("r"), &[t("https://claude.ai/new")], &d).is_err());
     }
 
+    fn con_consensus_y_claude() -> Delatores {
+        Delatores::de_la_ronda(&datos::SPECS_JSON, &["consensus", "claude"])
+    }
+
+    /// Lo que lee otro investigador: el texto tapado y su lista de fuentes.
+    fn llega(texto: &str, urls: &[&str]) -> Result<String, String> {
+        let d = con_consensus_y_claude();
+        let urls: Vec<Text> = urls.iter().map(|x| t(x)).collect();
+        cuerpo_con_fuentes(&tapar(&u(texto), &d).0, &urls, &d).map(|c| mostrar(&c))
+    }
+
+    /// PART-075 (AC3 a, OPE-022): Consensus cita con enlaces a su propia página; llegan sin su dominio.
+    #[test]
+    fn las_citas_de_un_investigador_a_su_propio_dominio_llegan_tapadas() {
+        let ficha =
+            "https://consensus.app/papers/the-effect-of-x-on-y-smith/0a1b2c/?utm_source=chat";
+        let tapada = "https://▮▮▮/papers/the-effect-of-x-on-y-smith/0a1b2c/";
+        // En el texto, también dentro de un enlace de Markdown o al final de una frase, y en la lista.
+        assert_eq!(
+            llega(
+                &format!("Ver {ficha} y ([Smith]({ficha})). Está en {ficha}."),
+                &[ficha]
+            ),
+            Ok(format!(
+                "Ver {tapada} y ([Smith]({tapada})). Está en {tapada}.\n\nFuentes citadas:\n- {tapada}"
+            ))
+        );
+        // Con www., en mayúsculas, con fragmento y en un subdominio.
+        assert_eq!(
+            llega(
+                "",
+                &[
+                    "HTTP://WWW.Consensus.app/papers/a/1/?model=x#s",
+                    "https://blog.consensus.app"
+                ]
+            ),
+            Ok("\n\nFuentes citadas:\n- HTTP://▮▮▮/papers/a/1/#s\n- https://▮▮▮".into())
+        );
+        // Un dominio ajeno que termina parecido no es el suyo.
+        let ajeno = "https://noconsensus.app/papers/a/1/";
+        assert_eq!(llega(ajeno, &[]), Ok(ajeno.into()));
+    }
+
+    /// PART-075 (AC3 b y c, OPE-018, OPE-022): su nombre es una palabra común en títulos en inglés.
+    #[test]
+    fn un_nombre_que_es_una_palabra_comun_no_se_tapa_ni_bloquea_solo() {
+        let titulo = "A Delphi consensus statement (Smith 2020)";
+        assert_eq!(llega(titulo, &[]), Ok(titulo.into()));
+        let ajena = "https://pubmed.ncbi.nlm.nih.gov/?term=delphi+consensus+x";
+        assert_eq!(llega(ajena, &[]), Ok(ajena.into()));
+        assert_eq!(
+            llega("Consensus AI y consensus.app", &[]),
+            Ok("▮▮▮ y ▮▮▮".into())
+        );
+        // S1: sus nombres compuestos y su dominio en la búsqueda de una URL ajena lo delatan, como hoy.
+        let f = |q: &str| {
+            fugas(
+                &u(&format!("https://example.org/a?ref={q}&b=1")),
+                &con_consensus_y_claude(),
+            )
+            .len()
+        };
+        for q in [
+            "consensus+ai",
+            "Consensus%20AI",
+            "consensus-ai",
+            "consensus.app",
+            "www.consensus.app",
+        ] {
+            assert_eq!(f(q), 1, "{q}");
+        }
+        assert_eq!(f("consensus+aim"), 0);
+    }
+
+    /// PART-075 (AC3 d y e): la regla de los demás no cambia.
+    #[test]
+    fn los_enlaces_de_los_demas_investigadores_siguen_como_estaban() {
+        let claude = "https://www.anthropic.com/research/x";
+        assert_eq!(
+            llega(claude, &[claude]),
+            Ok(format!(
+                "https://www.▮▮▮.com/research/x\n\nFuentes citadas:\n- {claude}"
+            ))
+        );
+        assert_eq!(
+            llega("r", &["https://claude.ai/chat/1"]),
+            Err("cuerpo anonimizado filtra identidad de proveedor por URL (1): https://claude.ai/chat/1".into())
+        );
+    }
+
     #[test]
     fn revision_pares_las_urls_de_muse_delatan_como_las_de_los_demas() {
         let f = |s: &str| fugas(&u(s), &todos()).len();
@@ -1512,7 +1684,13 @@ mod pruebas {
     #[test]
     fn el_orden_de_los_p_cambia_con_la_semilla_y_no_es_el_de_los_o() {
         let pool = [
-            "chatgpt", "gemini", "claude", "grok", "mistral", "muse", "minimax",
+            "chatgpt",
+            "gemini",
+            "claude",
+            "grok",
+            "mistral",
+            "muse",
+            "consensus",
         ];
         let a = orden_de_los_p(&pool, &t("semilla-a"));
         let b = orden_de_los_p(&pool, &t("semilla-b"));

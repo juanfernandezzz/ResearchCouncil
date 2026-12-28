@@ -1882,6 +1882,7 @@ impl Puerta {
         Ok(filtrar_para_la_pagina(
             todos,
             maximo,
+            &chatcog::specs::accepted_attachments(&self.specs, destino),
             &rechaza,
             con_archivo_propio,
             motivo.as_deref(),
@@ -1965,6 +1966,7 @@ fn sello_por_proveedor<'h>(leido: &'h RegistroLeido, ronda_id: &Text) -> HashMap
 fn filtrar_para_la_pagina(
     todos: Vec<ArchivoDeEtapa>,
     maximo: Option<usize>,
+    acepta: &[String],
     rechaza: &[String],
     con_archivo_propio: bool,
     // PART-056 (AC4): el motivo de la spec reemplaza al del tope.
@@ -1972,15 +1974,16 @@ fn filtrar_para_la_pagina(
 ) -> Adjuntos {
     let mut cupo = maximo.map(|m| m.saturating_sub(usize::from(con_archivo_propio)));
     let mut a = Adjuntos::default();
+    // La extensión con la que llega a la página: la del nombre anónimo.
+    let en = |lista: &[String], nombre: &str| {
+        Path::new(nombre)
+            .extension()
+            .is_some_and(|e| lista.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    };
     for x in todos {
         let motivo = match &x.copia {
             Err(m) => Some(m.to_string()),
-            // La extensión con la que llega a la página: la del nombre anónimo.
-            Ok(_)
-                if Path::new(&x.nombre)
-                    .extension()
-                    .is_some_and(|e| rechaza.iter().any(|r| e.eq_ignore_ascii_case(r))) =>
-            {
+            Ok(_) if en(rechaza, &x.nombre) || (!acepta.is_empty() && !en(acepta, &x.nombre)) => {
                 Some(archivos::MOTIVO_PAGINA_RECHAZA.into())
             }
             Ok(_) if cupo == Some(0) => Some(motivo_del_tope.map_or_else(
@@ -2008,7 +2011,8 @@ fn filtrar_para_la_pagina(
 
 impl Puerta {
     /// OPE-013: la revisión de pares de un panel, pegada (el prompt entero con sus marcas) o con archivo (el
-    /// prompt sin cuerpo, y el cuerpo con sus marcas en un .txt). Escribe el sello la primera vez.
+    /// prompt sin cuerpo, y el cuerpo con sus marcas en un .txt, o en un .pdf si la página no recibe texto:
+    /// OPE-020). Escribe el sello la primera vez.
     pub fn armar_revision_pares(
         &mut self,
         investigador_id: &str,
@@ -2048,7 +2052,13 @@ impl Puerta {
                 let archivo = Text::from_utf16(&unidades);
                 // PART-022, R27: ningún código estable en el nombre; 6 hexadecimales nuevos por panel.
                 let azar = self.azar_de_nombre();
-                let nombre = format!("respuestas-{}-{azar}.txt", self.sello_de_archivo());
+                let acepta = chatcog::specs::accepted_attachments(&self.specs, investigador_id);
+                let extension = if acepta.is_empty() || acepta.iter().any(|e| e == "txt") {
+                    "txt"
+                } else {
+                    "pdf"
+                };
+                let nombre = format!("respuestas-{}-{azar}.{extension}", self.sello_de_archivo());
                 let cabecera = Text::from(format!("\n\n=== ARCHIVO ADJUNTO: {nombre} ===\n"));
                 return Ok(RevisionPares {
                     investigador_id: investigador_id.to_string(),
@@ -3691,15 +3701,15 @@ impl Puerta {
     }
 
     /// PART-032 (D52.3): un pegado que salió bien, el primero o uno repetido. Guarda cuántos bytes se
-    /// escribieron en el compositor y, si hubo archivo, sus bytes y su sha256 (lo mismo que se escribe en
-    /// disco: `para_mostrar`). `repetido` es verdadero si la persona pidió volver a pegar o si el panel ya
+    /// escribieron en el compositor y, si hubo archivo, cuántos tiene y su sha256: los del archivo entregado,
+    /// texto o PDF (OPE-020). `repetido` es verdadero si la persona pidió volver a pegar o si el panel ya
     /// tenía un pegado en esta etapa. Solo agrega.
     pub fn registrar_pegado(
         &mut self,
         etapa: &str,
         proveedor: &str,
         texto: &Text,
-        archivo: Option<&Text>,
+        archivo: Option<&[u8]>,
         repetido: bool,
     ) -> io::Result<()> {
         self.registrar_pegado_con_adjuntos(etapa, proveedor, texto, archivo, repetido, &[], &[])
@@ -3714,7 +3724,7 @@ impl Puerta {
         etapa: &str,
         proveedor: &str,
         texto: &Text,
-        archivo: Option<&Text>,
+        archivo: Option<&[u8]>,
         repetido: bool,
         adjuntos: &[(String, String)],
         no_pasaron: &[(String, String)],
@@ -3730,7 +3740,6 @@ impl Puerta {
                     && h.texto("proveedorId").and_then(Text::as_str) == Some(proveedor)
                     && h.texto("etapa").and_then(Text::as_str) == Some(etapa)
             });
-            let cuerpo = archivo.map(|a| a.to_string_lossy().into_owned());
             let objetos = |v: &[(String, String)], segundo: &str| {
                 if v.is_empty() {
                     return Value::Null;
@@ -3761,16 +3770,14 @@ impl Puerta {
                     ),
                     (
                         "bytesArchivo",
-                        cuerpo
-                            .as_ref()
-                            .map_or(Value::Null, |c| Value::Integer(c.len() as i64)),
+                        archivo.map_or(Value::Null, |c| Value::Integer(c.len() as i64)),
                     ),
                     (
                         "sha256Archivo",
-                        cuerpo.as_ref().map_or(Value::Null, |c| {
+                        archivo.map_or(Value::Null, |c| {
                             use sha2::{Digest, Sha256};
                             Value::Text(
-                                Sha256::digest(c.as_bytes())
+                                Sha256::digest(c)
                                     .iter()
                                     .map(|b| format!("{b:02x}"))
                                     .collect::<String>()
@@ -5011,9 +5018,64 @@ pub fn aviso_compositor_ocupado(leido: &str) -> String {
     )
 }
 
+/// «1.234»: el separador de miles de la Unity (InvariantCulture con «.»).
+pub fn con_miles(n: usize) -> String {
+    let d = n.to_string();
+    let mut s = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i).is_multiple_of(3) {
+            s.push('.');
+        }
+        s.push(c);
+    }
+    s
+}
+
+/// OPE-021: por qué {texto} no se pega en la página de {id}, o None si cabe.
+pub fn no_cabe(specs: &str, id: &str, texto: &Text, revision_pares: bool) -> Option<String> {
+    let limite = chatcog::specs::max_message_chars(specs, id)?;
+    let n = texto.len_utf16();
+    (n > limite).then(|| {
+        let mut t = format!(
+            "{} admite {} caracteres por mensaje y este tiene {}: no se pegó.",
+            chatcog::specs::provider_name(id),
+            con_miles(limite),
+            con_miles(n)
+        );
+        if revision_pares {
+            t.push_str(" Acorta la pregunta en la próxima ronda o usa «Ronda…» → «Seguir sin un investigador…».");
+        }
+        t
+    })
+}
+
+/// OPE-021: por cada investigador en quien, con {pregunta}, la revisión de pares no va a caber, cuánto acortarla.
+pub fn avisos_de_limite(specs: &str, investigadores: &[String], pregunta: &str) -> Vec<String> {
+    let revision = revision_pares::prompt_con_archivo(
+        &archivos::con_linea_de_formatos(pregunta).into(),
+        investigadores.len().saturating_sub(1),
+    );
+    let n = revision.len_utf16();
+    investigadores
+        .iter()
+        .filter_map(|id| {
+            let limite = chatcog::specs::max_message_chars(specs, id).filter(|l| n > *l)?;
+            let quien = chatcog::specs::provider_name(id);
+            Some(format!(
+                "{quien} admite {} caracteres por mensaje. Con esta pregunta, su revisión de pares tendría {}: acorta la pregunta en {} caracteres o, cuando llegue esa etapa, sigue sin {quien}.",
+                con_miles(limite),
+                con_miles(n),
+                con_miles(n - limite)
+            ))
+        })
+        .collect()
+}
+
 /// Un aviso de pegado que ya dice todo (C y D): no se envuelve en «La pregunta no se pegó: …».
 pub fn es_aviso_completo(t: &str) -> bool {
-    t.starts_with("No se pegó: ") || t.contains(" no se pegó: la página cambió el texto")
+    t.starts_with("No se pegó: ")
+        || t.contains(" no se pegó: la página cambió el texto")
+        || t.contains(" caracteres por mensaje y este tiene ")
 }
 
 /// Solo letras y cifras, en minúsculas: lo que sobrevive a los saltos aplanados y a los textos que cada sitio agrega.
@@ -6189,6 +6251,120 @@ mod pruebas {
         }
     }
 
+    /// Una ronda con las siete respuestas y Consensus en el lugar de Kimi.
+    fn siete_con_consensus(c: &Path, pregunta: &str) -> Puerta {
+        let mut p = nueva_puerta(c);
+        let i = p.pool.iter().position(|x| x == "kimi").unwrap();
+        p.pool[i] = "consensus".into();
+        p.abrir_ronda(pregunta).unwrap();
+        let respuestas: Vec<Lectura> = p.pool.iter().map(|id| x400(id)).collect();
+        p.registrar_capturas(&respuestas, &indeterminada).unwrap();
+        p
+    }
+
+    /// OPE-020: el archivo de la revisión de pares va en PDF a la página que solo recibe PDF y en .txt a las demás.
+    /// El hecho guarda lo que se entregó, y el control de lectura encuentra sus marcas.
+    #[test]
+    fn a_la_pagina_que_solo_recibe_pdf_el_archivo_le_llega_en_pdf() {
+        let c = Carpeta::nueva("revision-en-pdf");
+        let mut p = siete_con_consensus(&c.0, "¿Pregunta de prueba?");
+        for id in p.pool.clone() {
+            let nombre = p.armar_revision_pares(&id, true).unwrap().nombre_archivo;
+            let fin = if id == "consensus" { ".pdf" } else { ".txt" };
+            let nombre = nombre.unwrap();
+            assert!(
+                nombre.starts_with("respuestas-") && nombre.ends_with(fin),
+                "{id}: {nombre}"
+            );
+        }
+        let o = p.armar_revision_pares("consensus", true).unwrap();
+        let ruta = c.0.join(o.nombre_archivo.as_ref().unwrap());
+        revision_pares::guardar_marcas(&ruta, &o.marcas).unwrap();
+        let salida = format!(
+            "ARCHIVO: primera marca = {}, ultima marca = {}",
+            o.marcas[0],
+            o.marcas.last().unwrap()
+        );
+        assert_eq!(
+            revision_pares::lectura_de_investigador(
+                &c.0,
+                &o.prompt_completo,
+                &salida.as_str().into(),
+                None
+            ),
+            "entero"
+        );
+        let pdf = b"%PDF-1.7\n\xff\x00";
+        p.registrar_pegado("revision-pares", "consensus", &o.texto, Some(pdf), false)
+            .unwrap();
+        let hechos = hechos_de(&c.0, &p);
+        let ultimo = de_tipo(&hechos, "pegado").last().unwrap();
+        assert_eq!(ultimo.entero("bytesArchivo"), Some(11));
+        let sha: String = {
+            use sha2::{Digest, Sha256};
+            Sha256::digest(pdf)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        assert_eq!(s(ultimo, "sha256Archivo"), Some(sha.as_str()));
+    }
+
+    /// OPE-021: con 10.000 unidades UTF-16 pasa y con 10.001 no; un emoji ocupa dos, como en la página.
+    #[test]
+    fn un_mensaje_que_pasa_el_limite_de_la_pagina_no_se_pega() {
+        let specs = &datos::SPECS_JSON;
+        let texto = |n: usize| Text::from(format!("{}🧪", "a".repeat(n - 2)));
+        assert_eq!(texto(10_000).len_utf16(), 10_000);
+        assert_eq!(no_cabe(specs, "consensus", &texto(10_000), false), None);
+        assert_eq!(no_cabe(specs, "consensus", &texto(10_000), true), None);
+        let no = no_cabe(specs, "consensus", &texto(10_001), false).unwrap();
+        assert_eq!(
+            no,
+            "Consensus admite 10.000 caracteres por mensaje y este tiene 10.001: no se pegó."
+        );
+        let en_revision = no_cabe(specs, "consensus", &texto(10_001), true).unwrap();
+        assert_eq!(
+            en_revision,
+            format!(
+                "{no} Acorta la pregunta en la próxima ronda o usa «Ronda…» → «Seguir sin un investigador…»."
+            )
+        );
+        assert!(es_aviso_completo(&no) && es_aviso_completo(&en_revision));
+        assert_eq!(no_cabe(specs, "chatgpt", &texto(200_000), true), None);
+    }
+
+    /// OPE-021: el aviso de antes de pegar la pregunta mide la revisión de pares que la app va a armar con ella, y la
+    /// pregunta acortada en lo que dice cabe justo.
+    #[test]
+    fn el_aviso_dice_cuanto_acortar_la_pregunta_para_que_la_revision_quepa() {
+        let specs = &datos::SPECS_JSON;
+        let c = Carpeta::nueva("limite-de-la-pregunta");
+        let larga = "¿é🧪".repeat(2_000);
+        let pegada = archivos::con_linea_de_formatos(&larga);
+        let mut p = siete_con_consensus(&c.0, &pegada);
+        let investigadores = p.pool.clone();
+        let revision = p.armar_revision_pares("consensus", true).unwrap().texto;
+        let n = revision.len_utf16();
+        let k = n - 10_000;
+        assert_eq!(
+            avisos_de_limite(specs, &investigadores, &larga),
+            [format!(
+                "Consensus admite 10.000 caracteres por mensaje. Con esta pregunta, su revisión de pares tendría {}: acorta la pregunta en {} caracteres o, cuando llegue esa etapa, sigue sin Consensus.",
+                con_miles(n),
+                con_miles(k)
+            )]
+        );
+        let justa = "a".repeat(larga.encode_utf16().count() - k);
+        assert!(avisos_de_limite(specs, &investigadores, &justa).is_empty());
+        assert_eq!(
+            avisos_de_limite(specs, &investigadores, &format!("{justa}a")).len(),
+            1
+        );
+        let sin_consensus: Vec<String> = pool_puerta();
+        assert!(avisos_de_limite(specs, &sin_consensus, &larga).is_empty());
+    }
+
     #[test]
     fn parseos_reuso_sin_ronda_sin_sello_o_fuera_del_pool_se_niega_sin_escribir() {
         let c = Carpeta::nueva("revision-pares-reuso-negativas");
@@ -7195,7 +7371,14 @@ mod pruebas {
             x("P2-2.pdf", "claude", "pdf", ok("P2-2.pdf")),
             x("P3-1.csv", "gemini", "csv", ok("P3-1.csv")),
         ];
-        let a = filtrar_para_la_pagina(todos.clone(), Some(3), &["webp".to_string()], true, None);
+        let a = filtrar_para_la_pagina(
+            todos.clone(),
+            Some(3),
+            &[],
+            &["webp".to_string()],
+            true,
+            None,
+        );
         assert_eq!(a.nombres(), ["P1-1.png", "P2-2.pdf"]);
         assert_eq!(
             a.para_registro()[1],
@@ -7205,8 +7388,14 @@ mod pruebas {
             a.aviso("kimi").unwrap(),
             "A Kimi no pasaron 3 de 5 archivos de las respuestas: P1-2.zip de ChatGPT (es un ZIP); P2-1.webp de Claude (la página no acepta ese formato); P3-1.csv de Gemini (pasó el tope de 3 adjuntos de esa página)."
         );
-        let cero =
-            filtrar_para_la_pagina(todos.clone(), Some(0), &[], false, Some("su plan no deja"));
+        let cero = filtrar_para_la_pagina(
+            todos.clone(),
+            Some(0),
+            &[],
+            &[],
+            false,
+            Some("su plan no deja"),
+        );
         assert!(cero.archivos.is_empty());
         assert_eq!(
             cero.no_pasan
@@ -7215,7 +7404,7 @@ mod pruebas {
                 .count(),
             4
         );
-        let sin_tope = filtrar_para_la_pagina(todos, None, &[], false, None);
+        let sin_tope = filtrar_para_la_pagina(todos.clone(), None, &[], &[], false, None);
         assert_eq!(sin_tope.archivos.len(), 4);
         let mut b = sin_tope.clone();
         b.no_recibidos();
@@ -7226,9 +7415,21 @@ mod pruebas {
                 .contains("P1-1.png de ChatGPT, P2-1.webp de Claude, P2-2.pdf de Claude, P3-1.csv de Gemini (la página no recibió el archivo)")
         );
         assert_eq!(Adjuntos::default().aviso("glm"), None);
+        // OPE-020: la página que solo recibe PDF, o PDF y PNG, sin importar las mayúsculas.
+        let solo = |acepta: &[&str]| {
+            let acepta: Vec<String> = acepta.iter().map(|e| e.to_string()).collect();
+            filtrar_para_la_pagina(todos.clone(), Some(20), &acepta, &[], true, None)
+        };
+        let pdf = solo(&["pdf"]);
+        assert_eq!(pdf.nombres(), ["P2-2.pdf"]);
+        assert_eq!(
+            pdf.aviso("consensus").unwrap(),
+            "A Consensus no pasaron 4 de 5 archivos de las respuestas: P1-1.png de ChatGPT, P2-1.webp de Claude, P3-1.csv de Gemini (la página no acepta ese formato); P1-2.zip de ChatGPT (es un ZIP)."
+        );
+        assert_eq!(solo(&["PDF", "Png"]).nombres(), ["P1-1.png", "P2-2.pdf"]);
         // PART-054 (AC7): el binario desconocido va aparte, cuenta en el tope y se rechaza por su extensión.
         let bin = vec![x("P4-1.dat", "grok", "otro", ok("P4-1.dat"))];
-        let c = filtrar_para_la_pagina(bin.clone(), Some(2), &[], false, None);
+        let c = filtrar_para_la_pagina(bin.clone(), Some(2), &[], &[], false, None);
         assert!(
             c.archivos.is_empty() && c.nombres() == ["P4-1.dat"] && c.rutas_aparte().len() == 1
         );
@@ -7239,7 +7440,7 @@ mod pruebas {
                 .unwrap()
                 .contains("P4-1.dat de Grok (la página no recibió el archivo)")
         );
-        let e = filtrar_para_la_pagina(bin, None, &["dat".to_string()], false, None);
+        let e = filtrar_para_la_pagina(bin, None, &[], &["dat".to_string()], false, None);
         assert!(e.aparte.is_empty() && e.no_pasan.len() == 1);
     }
 
@@ -8678,14 +8879,8 @@ Ronda: r{i}
         for op in pool_puerta() {
             let o = p.armar_revision_pares(&op, false).unwrap();
             p.revision_pares_pegada(&o);
-            p.registrar_pegado(
-                "revision-pares",
-                &op,
-                &o.texto,
-                o.cuerpo_archivo.as_ref(),
-                false,
-            )
-            .unwrap();
+            p.registrar_pegado("revision-pares", &op, &o.texto, None, false)
+                .unwrap();
         }
         p.registrar_capturas(&lote(&lotes, "investigadores1"), &confirmada)
             .unwrap();
@@ -8701,14 +8896,8 @@ Ronda: r{i}
         );
         let o = p.armar_revision_pares("chatgpt", false).unwrap();
         p.revision_pares_pegada(&o);
-        p.registrar_pegado(
-            "revision-pares",
-            "chatgpt",
-            &o.texto,
-            o.cuerpo_archivo.as_ref(),
-            true,
-        )
-        .unwrap();
+        p.registrar_pegado("revision-pares", "chatgpt", &o.texto, None, true)
+            .unwrap();
         assert_eq!(estado(&mut p), "pegado");
         assert_eq!(estado(&mut p), "pegado");
         let hechos = hechos_de(&c.0, &p);
@@ -8823,7 +9012,7 @@ Ronda: r{i}
             "redaccion",
             "deepseek",
             &redactor.prompt,
-            Some(&redactor.cuerpo_archivo),
+            Some(redactor.cuerpo_archivo.to_string_lossy().as_bytes()),
             false,
         )
         .unwrap();
@@ -8836,7 +9025,7 @@ Ronda: r{i}
             "redaccion",
             "deepseek",
             &redactor.prompt,
-            Some(&redactor.cuerpo_archivo),
+            Some(redactor.cuerpo_archivo.to_string_lossy().as_bytes()),
             true,
         )
         .unwrap();
@@ -8955,7 +9144,7 @@ Ronda: r{i}
                 "Perplexity"
             ]
         );
-        assert_eq!(chatcog::specs::provider_name("minimax"), "MiniMax");
+        assert_eq!(chatcog::specs::provider_name("consensus"), "Consensus");
     }
 
     /// La ronda hasta la redacción: integrador y verificadores capturados, el redactor sin pegar.

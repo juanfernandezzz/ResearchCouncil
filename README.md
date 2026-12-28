@@ -19,18 +19,19 @@ Cada ronda tiene de dos a siete investigadores, un integrador, dos o tres verifi
 4. Dos o tres verificadores hacen una última revisión de las fuentes, para encontrar errores antes de la respuesta final.
 5. Un redactor escribe la respuesta final.
 
-Los que responden son los investigadores. Los que tienen un rol (el integrador, los verificadores y el redactor) son los operadores. A todos, la app los llama proveedores. Los eliges en Ajustes: al menos dos investigadores, el integrador, dos o tres verificadores y el redactor, y cada proveedor en un solo lugar. Cada proveedor tiene su clase: ChatGPT, Gemini, Claude, Grok, Mistral, Muse y MiniMax investigan; Kimi, Qwen, DeepSeek, Perplexity y GLM operan.
+Los que responden son los investigadores. Los que tienen un rol (el integrador, los verificadores y el redactor) son los operadores. A todos, la app los llama proveedores. Los eliges en Ajustes: al menos dos investigadores, el integrador, dos o tres verificadores y el redactor, y cada proveedor en un solo lugar. Cada proveedor tiene su clase: ChatGPT, Gemini, Claude, Grok, Mistral, Muse y Consensus investigan; Kimi, Qwen, DeepSeek, Perplexity y GLM operan.
 
 La app pega en los paneles. Tú envías con «Enviar a todos», confirmas con «Sí» y decides cuándo capturar.
 
 ## Antes de usarla: la misma skill en todos los investigadores
 
-La ronda compara respuestas, y eso solo tiene sentido si los investigadores trabajan con el mismo método. Por defecto son ChatGPT, Gemini, Claude, Grok, Mistral, Muse y MiniMax. Por eso la skill es obligatoria en cada uno:
+La ronda compara respuestas, y eso solo tiene sentido si los investigadores trabajan con el mismo método. Por defecto son ChatGPT, Gemini, Claude, Grok, Mistral, Muse y Consensus. Por eso la skill es obligatoria en cada uno, salvo en Consensus, que solo usa las skills que trae:
 
 1. Instala la misma skill de investigación en la cuenta de cada investigador. ResearchCouncil se usa con una skill llamada research-protocol. Cada proveedor la instala a su manera, y en algunos hace falta un plan de pago.
 2. Pon las mismas instrucciones de sistema en el campo de instrucciones personalizadas de cada cuenta, en menos de 1.500 caracteres: es el límite de ChatGPT y de Perplexity.
 3. En cada ronda, empieza el mensaje de cada investigador con la invocación de la skill: `@research-protocol` en ChatGPT y en Gemini, y `/research-protocol` en los demás. Puedes escribirla antes de que la app pegue: la app la deja al comienzo y no la cuenta como un cambio en la pregunta.
-4. En Muse y en MiniMax la memoria cruza los chats. Antes de cada ronda, apágala en su configuración o, si no se puede, borra sus memorias. Si no, un investigador puede reconocer su propia respuesta en la revisión de pares o mezclar una ronda con otra.
+4. En Muse la memoria cruza los chats. Antes de cada ronda, apágala en su configuración o, si no se puede, borra sus memorias. Si no, un investigador puede reconocer su propia respuesta en la revisión de pares o mezclar una ronda con otra.
+5. Consensus busca solo en artículos científicos, no en la web abierta, y su plan gratuito tiene una cuota mensual: cada ronda usa dos mensajes. Su página admite 10.000 caracteres por mensaje y solo archivos PDF. Por eso la app le entrega la revisión de pares en un PDF, y no le llegan los archivos de otros formatos de las demás respuestas.
 
 ## Instalación
 

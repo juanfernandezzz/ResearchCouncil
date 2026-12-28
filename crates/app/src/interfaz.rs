@@ -15,7 +15,7 @@ use chatcog::{
 use nucleo::actualizacion as act;
 use nucleo::ajustes::{self, Apariencia};
 use nucleo::datos;
-use nucleo::puerta::{self, Paso, RevisionPares, Situacion};
+use nucleo::puerta::{self, Paso, RevisionPares, Situacion, con_miles};
 use nucleo::ronda::{self, RolesElegidos};
 use slint::{
     ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -615,7 +615,7 @@ impl Interfaz {
             .collect();
         let roles = ronda::leer_roles(contenido.as_deref(), &refs(&ids_op));
         let investigadores =
-            ronda::leer_investigadores(contenido.as_deref(), &refs(&ids_inv), &roles);
+            ronda::leer_investigadores(contenido.as_deref(), &refs(&ids_inv), &c, &roles);
         let activos = ronda::consejo(&c, &refs(&investigadores), &roles);
         let plazas = Rc::new(VecModel::from(plazas_de(&ids_inv, &refs(&investigadores))));
         let web_cuentas = Gateway::new(&specs);
@@ -1350,7 +1350,7 @@ impl Interfaz {
         let roles = ronda::leer_roles(contenido.as_deref(), &refs(&self.ids_op));
         // La pregunta va solo a los investigadores, nunca a los roles (historia 26); su orden es el de los P#.
         let investigadores =
-            ronda::leer_investigadores(contenido.as_deref(), &refs(&self.ids_inv), &roles);
+            ronda::leer_investigadores(contenido.as_deref(), &refs(&self.ids_inv), &c, &roles);
         let activos = ronda::consejo(&c, &refs(&investigadores), &roles);
         let pool = investigadores.clone();
         let funciones = ronda::funciones_de_roles(&roles);
@@ -1924,13 +1924,13 @@ impl Interfaz {
                 "deepseek" => "{\"kind\":\"click\",\"selector\":\"#enviar-div\"}",
                 _ => "{\"kind\":\"click\",\"selector\":\"#enviar\"}",
             };
-            // PART-051: Grok y MiniMax con «binarios» (y Grok con «fuentes») sobre ronda.html.
+            // PART-051: Grok y Consensus con «binarios» (y Grok con «fuentes») sobre ronda.html.
             let glm: String;
             let binarios = match id {
                 "grok" => {
                     ",\"binarios\":{\"imagenes\":\"img\",\"descargas\":[{\"boton\":\"button.bajar\"}]},\"fuentes\":{\"abrir\":\"button.fuentes\",\"enlaces\":\"#lista-fuentes a\"}"
                 }
-                "minimax" => {
+                "consensus" => {
                     ",\"binarios\":{\"imagenes\":\"img\",\"descargas\":[{\"boton\":\"button.bajar\"}]}"
                 }
                 // PART-060 (AC2): el redactor de la prueba, con los «binarios» de GLM de specs.json, sobre la
@@ -1958,7 +1958,13 @@ impl Interfaz {
             } else {
                 ""
             };
-            return SPEC_DE_LA_PRUEBA.replacen(
+            // PART-075: el selector provisional de Consensus en la spec del motor, hasta que se mida en su página.
+            let base = if id == "consensus" {
+                SPEC_DE_LA_PRUEBA.replacen(".respuesta", "[data-por-medir]", 1)
+            } else {
+                SPEC_DE_LA_PRUEBA.to_string()
+            };
+            return base.replacen(
                 "\"version\"",
                 &format!(
                     "\"submit\":{submit},\"timeouts\":{{\"submitReadyMs\":1500}}{binarios}{antes},\"version\""
@@ -2132,7 +2138,10 @@ impl Interfaz {
         if pregunta.trim().is_empty() {
             return self.resultado("Escribe la pregunta antes de pegarla.", true);
         }
-        if r.aviso_omitido.get() {
+        // OPE-021: si con esta pregunta la revisión de pares no va a caber en alguien, el aviso sale aunque se haya
+        // omitido.
+        let limites = puerta::avisos_de_limite(&self.specs, &r.investigadores, &pregunta);
+        if r.aviso_omitido.get() && limites.is_empty() {
             return self.difundir(pregunta).await;
         }
         // El diálogo suelta la acción; «Pegar en los n» la vuelve a tomar.
@@ -2147,9 +2156,16 @@ impl Interfaz {
             });
         };
         let n = r.investigadores.len();
+        let mut aviso = format!(
+            "En cada panel, activa a mano la búsqueda web o la investigación profunda del proveedor. La app pega la pregunta en los {n} paneles; la revisas y la envías con «Enviar a todos» o a mano en cada uno. Captura cuando veas la respuesta completa."
+        );
+        for l in limites {
+            aviso.push_str("\n\n");
+            aviso.push_str(&l);
+        }
         self.abrir_dialogo(
             "Antes de pegar la pregunta",
-            &format!("En cada panel, activa a mano la búsqueda web o la investigación profunda del proveedor. La app pega la pregunta en los {n} paneles; la revisas y la envías con «Enviar a todos» o a mano en cada uno. Captura cuando veas la respuesta completa."),
+            &aviso,
             false,
             Some("No volver a avisar en esta sesión"),
             &format!("Pegar en los {n}"),
@@ -2163,6 +2179,9 @@ impl Interfaz {
     /// Escribe sin enviar en un panel; un fallo dice por qué.
     async fn escribir_en(&self, r: &Ronda, id: &str, pregunta: &Text) -> Result<(), String> {
         let etapa = "La pregunta";
+        if let Some(e) = puerta::no_cabe(&self.specs, id, pregunta, false) {
+            return Err(e);
+        }
         let t0 = Instant::now();
         let n = pegar(r, id, etapa, pregunta, ESPERA_ESCRIBIR, false).await?;
         diagnosticar_pegado_ok(id, etapa, &n, t0.elapsed().as_millis(), None);
@@ -2964,6 +2983,17 @@ impl Interfaz {
             cuerpo.is_some(),
         );
         let texto_ = &con_parrafo;
+        if let Some(e) = puerta::no_cabe(&self.specs, id, texto_, es_revision_pares) {
+            return Some(e);
+        }
+        // Se arma antes de pegar: si falla, la página no recibió nada.
+        let propio = match cuerpo.zip(ruta) {
+            None => None,
+            Some((c, ruta)) => match bytes_del_adjunto(r, ruta, c).await {
+                Ok(b) => Some((b, ruta)),
+                Err(e) => return Some(format!("no se armó el archivo adjunto: {e}")),
+            },
+        };
         let etapa = if es_revision_pares {
             "La revisión de pares"
         } else {
@@ -3000,13 +3030,12 @@ impl Interfaz {
         }
         r.falla_envio.borrow_mut().remove(id);
         let t_adjuntos = Instant::now();
-        let propio = cuerpo.zip(ruta);
         let mut rutas = Vec::new();
-        if let Some((cuerpo, ruta)) = propio {
+        if let Some((cuerpo, ruta)) = &propio {
             let escrito = ruta
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(ruta, cuerpo.to_string_lossy().as_bytes()))
+                .and_then(|()| std::fs::write(ruta, cuerpo))
                 .map_err(|e| e.to_string());
             if escrito.is_ok() && crate::diagnostico::activo() {
                 self.diagnosticar_adjunto(id, ruta, cuerpo);
@@ -3057,7 +3086,7 @@ impl Interfaz {
             r,
             id,
             texto_,
-            propio.map(|(c, _)| c),
+            propio.map(|(bytes, _)| bytes),
             repetir,
             adjuntos.para_registro(),
             adjuntos.no_pasaron_para_registro(),
@@ -3077,13 +3106,12 @@ impl Interfaz {
 
     /// PART-040: con el diagnóstico activo, el archivo adjunto de cada pegado con archivo se escribe también en
     /// `<datos>\adjuntos`, para poder abrirlo si la página no lo adjunta.
-    fn diagnosticar_adjunto(&self, id: &str, ruta: &Path, cuerpo: &Text) {
+    fn diagnosticar_adjunto(&self, id: &str, ruta: &Path, cuerpo: &[u8]) {
         let nombre = ruta
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let escrito =
-            crate::diagnostico::escribir_adjunto(&self.datos, &nombre, &cuerpo.to_string_lossy());
+        let escrito = crate::diagnostico::escribir_adjunto(&self.datos, &nombre, cuerpo);
         crate::diagnostico::evento("adjunto", || {
             let (ruta, error) = match &escrito {
                 Ok(r) => (J::t(r.display().to_string()), J::Nulo),
@@ -3092,7 +3120,7 @@ impl Interfaz {
             vec![
                 ("panel", J::t(id)),
                 ("nombre", J::t(nombre.clone())),
-                ("bytes", J::N(cuerpo.to_string_lossy().len() as i64)),
+                ("bytes", J::N(cuerpo.len() as i64)),
                 ("ruta", ruta),
                 ("error", error),
             ]
@@ -3146,13 +3174,19 @@ impl Interfaz {
             return;
         };
         let nombre_panel = provider_name(id);
-        match crate::diagnostico::escribir_adjunto(&self.datos, nombre, &cuerpo.to_string_lossy()) {
+        let cuerpo = match bytes_del_adjunto(r, Path::new(nombre), cuerpo).await {
+            Ok(b) => b,
+            Err(e) => {
+                return self.resultado(&format!("No se pudo armar el archivo adjunto: {e}"), true);
+            }
+        };
+        match crate::diagnostico::escribir_adjunto(&self.datos, nombre, &cuerpo) {
             Ok(ruta) => {
                 crate::diagnostico::evento("adjunto", || {
                     vec![
                         ("panel", J::t(id)),
                         ("nombre", J::t(nombre)),
-                        ("bytes", J::N(cuerpo.to_string_lossy().len() as i64)),
+                        ("bytes", J::N(cuerpo.len() as i64)),
                         ("ruta", J::t(ruta.display().to_string())),
                     ]
                 });
@@ -3183,24 +3217,19 @@ impl Interfaz {
         r: &Ronda,
         id: &str,
         texto_: &Text,
-        archivo: Option<&Text>,
+        archivo: Option<Vec<u8>>,
         repetir: bool,
         adjuntos: Vec<(String, String)>,
         no_pasaron: Vec<(String, String)>,
     ) -> Option<String> {
-        let (etapa, id, t, a) = (
-            r.etapa.get(),
-            id.to_string(),
-            texto_.clone(),
-            archivo.cloned(),
-        );
+        let (etapa, id, t) = (r.etapa.get(), id.to_string(), texto_.clone());
         r.nucleo
             .pedir(move |p| {
                 p.registrar_pegado_con_adjuntos(
                     etapa,
                     &id,
                     &t,
-                    a.as_ref(),
+                    archivo.as_deref(),
                     repetir,
                     &adjuntos,
                     &no_pasaron,
@@ -4602,6 +4631,15 @@ async fn sondear(yo: Weak<Interfaz>, r: Rc<Ronda>) {
     }
 }
 
+/// Los bytes del archivo que se adjunta. Un PDF tarda: se arma en el hilo del núcleo y la ventana sigue viva.
+async fn bytes_del_adjunto(r: &Ronda, ruta: &Path, cuerpo: &Text) -> Result<Vec<u8>, String> {
+    let (ruta, cuerpo) = (ruta.to_path_buf(), cuerpo.clone());
+    r.nucleo
+        .pedir(move |_| informe_pdf::bytes_del_adjunto(&ruta, &cuerpo))
+        .await
+        .and_then(|x| x)
+}
+
 /// Pega `texto` en el panel de `id`, sin enviar; el error ya trae el aviso para la persona.
 async fn pegar(
     r: &Ronda,
@@ -4682,19 +4720,6 @@ fn explicar_fallo(id: &str, etapa: &str, texto: &Text, f: PasteError, con_archiv
         return puerta::aviso_compositor_ocupado(&l);
     }
     error
-}
-
-/// «1.234»: el separador de miles de la Unity (InvariantCulture con «.»).
-fn con_miles(n: usize) -> String {
-    let d = n.to_string();
-    let mut s = String::new();
-    for (i, c) in d.chars().enumerate() {
-        if i > 0 && (d.len() - i).is_multiple_of(3) {
-            s.push('.');
-        }
-        s.push(c);
-    }
-    s
 }
 
 /// El resultado de una captura: cuánto trajo cada uno, los que fallaron y el aviso de la Puerta. Es problema

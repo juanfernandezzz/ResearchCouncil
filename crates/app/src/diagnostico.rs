@@ -146,7 +146,7 @@ pub fn evento(ev: &str, campos: impl FnOnce() -> Vec<(&'static str, J)>) {
 
 /// Escribe el archivo adjunto `<datos>\adjuntos\{nombre}` en UTF-8 (sin BOM) y devuelve su ruta.
 /// El nombre es solo un nombre de archivo: lo que traiga de carpetas se descarta.
-pub fn escribir_adjunto(datos: &Path, nombre: &str, cuerpo: &str) -> std::io::Result<PathBuf> {
+pub fn escribir_adjunto(datos: &Path, nombre: &str, cuerpo: &[u8]) -> std::io::Result<PathBuf> {
     let solo = nombre.rsplit(['\\', '/']).next().unwrap_or("");
     if solo.is_empty() || solo == ".." || solo == "." || solo.contains(':') {
         return Err(std::io::Error::other("el nombre del adjunto no es válido"));
@@ -154,7 +154,7 @@ pub fn escribir_adjunto(datos: &Path, nombre: &str, cuerpo: &str) -> std::io::Re
     let carpeta = datos.join("adjuntos");
     fs::create_dir_all(&carpeta)?;
     let ruta = carpeta.join(solo);
-    fs::write(&ruta, cuerpo.as_bytes())?;
+    fs::write(&ruta, cuerpo)?;
     Ok(ruta)
 }
 
@@ -213,19 +213,19 @@ mod pruebas {
     fn el_adjunto_es_el_cuerpo_byte_a_byte_y_solo_un_nombre() {
         let d = temporal("adj");
         let cuerpo = "línea 1\r\nlínea 2 \u{1F600}";
-        let r = escribir_adjunto(&d, "respuestas-1.txt", cuerpo).unwrap();
+        let r = escribir_adjunto(&d, "respuestas-1.txt", cuerpo.as_bytes()).unwrap();
         assert_eq!(fs::read(&r).unwrap(), cuerpo.as_bytes());
         assert_eq!(r, d.join("adjuntos").join("respuestas-1.txt"));
-        let r2 = escribir_adjunto(&d, "..\\..\\fuera.txt", "x").unwrap();
+        let r2 = escribir_adjunto(&d, "..\\..\\fuera.txt", b"x").unwrap();
         assert_eq!(r2, d.join("adjuntos").join("fuera.txt"));
-        assert!(escribir_adjunto(&d, "..", "x").is_err());
+        assert!(escribir_adjunto(&d, "..", b"x").is_err());
     }
 
     #[test]
     fn el_adjunto_rechaza_nombres_que_salen_de_la_carpeta() {
         let c = temporal("adj-malos");
         for n in [".", "..", "", "C:x", "a/..", "ruta\\C:y"] {
-            assert!(escribir_adjunto(&c, n, "x").is_err(), "{n}");
+            assert!(escribir_adjunto(&c, n, b"x").is_err(), "{n}");
         }
         let _ = fs::remove_dir_all(&c);
     }

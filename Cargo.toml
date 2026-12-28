@@ -10,7 +10,7 @@ publish = false
 
 # El motor, fijado a un tag. Para trabajar con una copia local: scripts/motor-local.ps1.
 [workspace.dependencies]
-chatcog = { git = "https://github.com/juanfernandezzz/chatcog", tag = "v0.1.0" }
+chatcog = { git = "https://github.com/juanfernandezzz/ChatCOG", rev = "83939d7718e0cdce6b7ecddb298a7e01a44964fe" }
 
 # D97: Verus pone cfg(verus_only) al verificar crates/verificado; cargo no lo conoce.
 [workspace.lints.rust]
