@@ -1093,7 +1093,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                         width: 48px;
                                         height: 48px;
                                     }
-                                    Boton { text: "Hecho con ChatCOG"; clicked => { Platform.open-url("https://github.com/juanfernandezzz/chatcog"); } }
+                                    Boton { text: "Hecho con ChatCOG"; clicked => { Platform.open-url("https://github.com/juanfernandezzz/ChatCOG"); } }
                                 }
                                 // La licencia libre de Slint pide mostrar este aviso (Royalty-free 2.0).
                                 HorizontalLayout { alignment: start; AboutSlint { } }
