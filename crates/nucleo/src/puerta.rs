@@ -1646,14 +1646,16 @@ impl Puerta {
                 }
             })
             .collect();
-        let orden = orden_de_los_p(leido, &ronda.texto("id").cloned().unwrap_or_default(), pool);
+        let codigos =
+            codigos_de_la_ronda(leido, &ronda.texto("id").cloned().unwrap_or_default(), pool);
         let nuevo_id = &mut self.nuevo_id;
         revision_pares::armar_cuerpos_por_investigador(
             &para_operar,
             pool,
-            &orden,
+            &codigos,
             revision_pares::hash_semilla(semilla),
-            &revision_pares::Delatores::de_la_ronda(&self.specs, pool),
+            // Con quien salió de la ronda incluido: su nombre se sigue tapando.
+            &revision_pares::Delatores::de_la_ronda(&self.specs, &strs(&self.pool)),
             &mut || nuevo_id(),
         )
         .map_err(falla)
@@ -1697,7 +1699,7 @@ impl Puerta {
                 "etapa o destino inválido: {etapa}/{destino}"
             )));
         }
-        let pool = self.pool.clone();
+        let pool = self.pool_de_la_ronda()?;
         let pool = &strs(&pool)[..];
         let Some(ronda_id) = self.ronda_actual.clone() else {
             return Err(falla("no hay una ronda activa"));
@@ -1715,8 +1717,9 @@ impl Puerta {
                 ultimas.insert(p, r);
             }
         }
-        let codigos = revision_pares::codigos_estables(&orden_de_los_p(&leido, &id, pool));
-        let delatores = revision_pares::Delatores::de_la_ronda(&self.specs, pool);
+        let codigos = codigos_de_la_ronda(&leido, &id, pool);
+        // Con quien salió de la ronda incluido: su nombre se sigue tapando.
+        let delatores = revision_pares::Delatores::de_la_ronda(&self.specs, &strs(&self.pool));
         // PART-057 (AC3): una carpeta por etapa, no por destino; la copia es la misma para todos.
         let carpeta = self
             .carpeta
@@ -1829,7 +1832,7 @@ impl Puerta {
         destino: &str,
         con_archivo_propio: bool,
     ) -> io::Result<Adjuntos> {
-        let pool = self.pool.clone();
+        let pool = self.pool_de_la_ronda()?;
         let pool = strs(&pool);
         // PART-062 (AC4): en la revisión de pares los archivos del propio destino los quita van_al_destino, abajo.
         let origenes: Vec<&str> = match etapa {
@@ -1837,8 +1840,7 @@ impl Puerta {
                 let (_, _, hallazgos) = self.rescate_y_hallazgos()?;
                 let leido = self.leer_registro()?;
                 let ronda = Text::from(self.ronda_actual.clone().unwrap_or_default().as_str());
-                let codigos =
-                    revision_pares::codigos_estables(&orden_de_los_p(&leido, &ronda, &pool));
+                let codigos = codigos_de_la_ronda(&leido, &ronda, &pool);
                 pool.iter()
                     .copied()
                     .filter(|p| {
@@ -1890,19 +1892,7 @@ impl Puerta {
 /// respuestas de otra ronda con sello, el de esa (la revisión de pares reutilizada nombra esos P); si no, el barajado
 /// de su semilla. Sin semilla, el del pool.
 fn orden_de_los_p<'a>(leido: &RegistroLeido, ronda_id: &Text, pool: &[&'a str]) -> Vec<&'a str> {
-    let sello = sello_por_proveedor(leido, ronda_id);
-    let origen = || {
-        leido
-            .hechos
-            .iter()
-            .filter(|h| es_de(h, "respuesta", ronda_id))
-            .find_map(|h| texto_en(h.valor("copiadaDe"), "rondaId"))
-    };
-    let sello = if sello.is_empty() {
-        origen().map_or(sello, |o| sello_por_proveedor(leido, o))
-    } else {
-        sello
-    };
+    let sello = sello_que_rige(leido, ronda_id);
     if !sello.is_empty() {
         let mut v = pool.to_vec();
         v.sort_by_key(|p| sello.get(p).copied().unwrap_or(usize::MAX));
@@ -1917,6 +1907,38 @@ fn orden_de_los_p<'a>(leido: &RegistroLeido, ronda_id: &Text, pool: &[&'a str]) 
             || pool.to_vec(),
             |s| revision_pares::orden_de_los_p(pool, s),
         )
+}
+
+/// RON-020: el P de cada investigador de la ronda. Con sello, el número sale de él y nunca de la posición: si el
+/// consejo cambia a mitad de ronda, nadie se corre. Quien no está en el sello toma el primer número libre.
+fn codigos_de_la_ronda(
+    leido: &RegistroLeido,
+    ronda_id: &Text,
+    pool: &[&str],
+) -> HashMap<String, String> {
+    let sello = sello_que_rige(leido, ronda_id);
+    let mut libres = (1..).filter(|n| !sello.values().any(|v| v == n));
+    orden_de_los_p(leido, ronda_id, pool)
+        .into_iter()
+        .filter_map(|p| {
+            let n = sello.get(p).copied().or_else(|| libres.next())?;
+            Some((p.to_string(), format!("P{n}")))
+        })
+        .collect()
+}
+
+// El sello de la ronda o, si todavía no tiene, el de la ronda de la que copió sus respuestas.
+fn sello_que_rige<'h>(leido: &'h RegistroLeido, ronda_id: &Text) -> HashMap<&'h str, usize> {
+    let sello = sello_por_proveedor(leido, ronda_id);
+    if !sello.is_empty() {
+        return sello;
+    }
+    leido
+        .hechos
+        .iter()
+        .filter(|h| es_de(h, "respuesta", ronda_id))
+        .find_map(|h| texto_en(h.valor("copiadaDe"), "rondaId"))
+        .map_or(sello, |o| sello_por_proveedor(leido, o))
 }
 
 // El número de cada P del sello de una ronda, por proveedor.
@@ -1993,7 +2015,7 @@ impl Puerta {
     ) -> io::Result<RevisionPares> {
         self.profundidad += 1;
         let r = (|| -> io::Result<RevisionPares> {
-            let pool = self.pool.clone();
+            let pool = self.pool_de_la_ronda()?;
             let pool = &strs(&pool)[..];
             if !pool.contains(&investigador_id) {
                 return Err(falla(format!(
@@ -2093,7 +2115,7 @@ impl Puerta {
     /// INT-003 y PART-022 (B4): el prompt del integrador y, en un archivo adjunto con marcas, la tabla
     /// de hallazgos de la ronda. No escribe nada.
     pub fn armar_integrador(&mut self) -> io::Result<ArchivoRedactor> {
-        let pool = self.pool.clone();
+        let pool = self.pool_de_la_ronda()?;
         let (_, _, pregunta, tabla) = self.tabla_de_ronda(&strs(&pool), "integrador")?;
         let token = (self.nuevo_id)();
         let (mut unidades, marcas) = revision_pares::marcas_intercaladas(
@@ -2143,7 +2165,7 @@ impl Puerta {
     fn rescate_y_hallazgos(
         &mut self,
     ) -> io::Result<(Text, Text, Vec<prompts::HallazgoParaIntegrador>)> {
-        let pool = self.pool.clone();
+        let pool = self.pool_de_la_ronda()?;
         let (leido, ronda, pregunta, tabla) = self.tabla_de_ronda(&strs(&pool), "verificador")?;
         let crudo = informe_vigente(&leido, &ronda)?;
         let Some(rescate) =
@@ -2183,7 +2205,7 @@ impl Puerta {
     /// H## y las respuestas con sus P#, con marcas) y su prompt. Sin verificación se arma igual y
     /// se avisa. No escribe nada.
     pub fn armar_redactor(&mut self) -> io::Result<ArchivoRedactor> {
-        let pool = self.pool.clone();
+        let pool = self.pool_de_la_ronda()?;
         let pool = &strs(&pool)[..];
         let roles = self.roles.clone();
         let verificadores = &roles.verificadores()[..];
@@ -2403,7 +2425,7 @@ impl Puerta {
             else {
                 return Ok(sin_ronda());
             };
-            let pool_propio = self.pool.clone();
+            let pool_propio = self.pool_de_la_ronda()?;
             let pool = &strs(&pool_propio)[..];
             let roles = self.roles.clone();
             // PART-037 (C1): sin elección, solo el informe final.
@@ -2690,6 +2712,7 @@ impl Puerta {
                         .into(),
                 pegados: self.pegados_del_informe(hechos, &id),
                 avisos_captura: seccion_avisos(hechos, &id),
+                retiros: seccion_retiros(hechos, &id, &codigo_de_proveedor, self.desfase_local),
                 semilla,
                 proveedores_cargados_incompletos: cargados
                     .filter(|c| pool.iter().any(|p| !c.iter().any(|x| x == p))),
@@ -3005,7 +3028,7 @@ impl Puerta {
     ) -> io::Result<(bool, String)> {
         self.profundidad += 1;
         let r = (|| -> io::Result<(bool, String)> {
-            let pool = self.pool.clone();
+            let pool = self.pool_de_la_ronda()?;
             let pool = &strs(&pool)[..];
             let (Some(_), Some(ronda_id)) = (&self.conversacion_actual, self.ronda_actual.clone())
             else {
@@ -3193,7 +3216,16 @@ impl Puerta {
             let hechos = &leido.hechos;
             let etapa = self.etapa_vigente(hechos, &id);
             let sello: Vec<&Hecho> = hechos.iter().filter(|h| es_de(h, "sello", &id)).collect();
-            let pool = self.pool.clone();
+            // RON-020: lo que llegue tarde de quien salió de la ronda no se registra.
+            let fuera = retiros(hechos, &id);
+            let lecturas: Vec<Lectura> = lecturas
+                .into_iter()
+                .filter(|l| {
+                    !matches!(etapa, "investigacion" | "revision-pares")
+                        || !fuera.contains_key(l.id.as_str())
+                })
+                .collect();
+            let pool = self.pool_de_la_ronda()?;
             let pool = strs(&pool);
             let roles = self.roles.clone();
             let verificadores = roles.verificadores();
@@ -3822,6 +3854,84 @@ impl Puerta {
         self.asentar(r)
     }
 
+    /// RON-020: los investigadores de la ronda: el consejo menos quien salió de ella sin haber respondido.
+    fn pool_de_la_ronda(&mut self) -> io::Result<Vec<String>> {
+        let mut pool = self.pool.clone();
+        if let Some(ronda_id) = self.ronda_actual.clone() {
+            let leido = self.leer_registro()?;
+            let fuera = retiros(&leido.hechos, &Text::from(ronda_id));
+            pool.retain(|p| fuera.get(p.as_str()) != Some(&"investigacion"));
+        }
+        Ok(pool)
+    }
+
+    /// RON-020: a quién se puede dejar de esperar (los que faltan capturar) o, si a nadie, por qué.
+    pub fn retirables(&mut self) -> io::Result<Result<Vec<String>, &'static str>> {
+        let Some(ronda_id) = self.ronda_actual.clone() else {
+            return Ok(Err(ronda::RETIRO_SIN_RONDA));
+        };
+        let etapa = self.paso_siguiente()?.etapa;
+        let leido = self.leer_registro()?;
+        let hechos = &leido.hechos;
+        let id = Text::from(ronda_id);
+        let listos: HashSet<&str> = match etapa {
+            "investigacion" => con_respuesta(hechos, &id),
+            "revision-pares" => hechos
+                .iter()
+                .filter(|h| es_de(h, "salida-investigador", &id))
+                .filter_map(|h| h.texto("investigadorId").and_then(Text::as_str))
+                .collect(),
+            _ => return Ok(Err(ronda::RETIRO_NADIE_FALTA)),
+        };
+        let fuera = retiros(hechos, &id);
+        let quedan = || self.pool.iter().filter(|p| !fuera.contains_key(p.as_str()));
+        let faltan: Vec<String> = quedan()
+            .filter(|p| !listos.contains(p.as_str()))
+            .cloned()
+            .collect();
+        Ok(if faltan.is_empty() {
+            Err(ronda::RETIRO_NADIE_FALTA)
+        } else if quedan().count() <= 2 {
+            Err(ronda::RETIRO_QUEDAN_DOS)
+        } else {
+            Ok(faltan)
+        })
+    }
+
+    /// RON-020: la ronda sigue sin ese investigador. Solo agrega un hecho; devuelve lo que se le dice a la persona.
+    pub fn retirar_investigador(&mut self, proveedor: &str) -> io::Result<String> {
+        self.profundidad += 1;
+        let r = (|| -> io::Result<String> {
+            match self.retirables()? {
+                Err(motivo) => return Err(falla(motivo)),
+                Ok(v) if !v.iter().any(|p| p == proveedor) => {
+                    return Err(falla(ronda::RETIRO_NADIE_FALTA));
+                }
+                Ok(_) => {}
+            }
+            let id = Text::from(self.ronda_actual.clone().unwrap_or_default());
+            let respondio = con_respuesta(&self.leer_registro()?.hechos, &id).contains(proveedor);
+            let etapa = if respondio {
+                "revision-pares"
+            } else {
+                "investigacion"
+            };
+            let h = Hecho::nuevo(
+                "retiro",
+                &[
+                    ("id", Value::Text((self.nuevo_id)().into())),
+                    ("rondaId", Value::Text(id)),
+                    ("proveedorId", Value::Text(proveedor.into())),
+                    ("etapa", Value::Text(etapa.into())),
+                    ("retiradoEn", Value::Text(self.ahora().into())),
+                ],
+            )?;
+            self.escribir(&h)?;
+            Ok(ronda::retiro_hecho(proveedor))
+        })();
+        self.asentar(r)
+    }
+
     /// PART-037 (C1): las partes del informe elegidas para esta ronda (el último hecho manda); None si no hay.
     pub fn partes_informe(&mut self) -> io::Result<Option<Vec<String>>> {
         let Some(ronda_id) = self.ronda_actual.clone() else {
@@ -3877,7 +3987,7 @@ impl Puerta {
         if hechos.iter().any(|h| es_de(h, "partes-informe", &id)) {
             return Ok(false);
         }
-        let pool = self.pool.clone();
+        let pool = self.pool_de_la_ronda()?;
         Ok(!pool.is_empty()
             && pool.iter().all(|p| {
                 hechos
@@ -4027,6 +4137,9 @@ impl Puerta {
         let leido = self.leer_registro()?;
         let hechos = &leido.hechos;
         let id = Text::from(ronda_id.as_str());
+        // RON-020: a quien salió de la ronda ya no se lo espera.
+        let fuera = retiros(hechos, &id);
+        let esperados = || self.pool.iter().filter(|p| !fuera.contains_key(p.as_str()));
         let de = |tipo: &'static str, campo: &'static str| {
             hechos
                 .iter()
@@ -4036,19 +4149,11 @@ impl Puerta {
         Ok(
             match self.etapa_vigente(hechos, &Text::from(ronda_id.as_str())) {
                 "investigacion" => {
-                    // Solo una respuesta válida completa al investigador: una captura con error (0 caracteres) no cuenta.
-                    let capturados: HashSet<&str> = hechos
-                        .iter()
-                        .filter(|h| {
-                            es_de(h, "respuesta", &Text::from(ronda_id.as_str()))
-                                && h.texto("error").is_none_or(|e| e.as_bytes().is_empty())
-                        })
-                        .filter_map(|h| h.texto("proveedorId").and_then(Text::as_str))
-                        .collect();
+                    let capturados = con_respuesta(hechos, &Text::from(ronda_id.as_str()));
                     let ronda = hechos.iter().find(|h| {
                         h.tipo() == "ronda" && h.texto("id") == Some(&Text::from(ronda_id.as_str()))
                     });
-                    if !self.pool.iter().all(|p| capturados.contains(p.as_str())) {
+                    if !esperados().all(|p| capturados.contains(p.as_str())) {
                         paso("investigacion", "capturar", "Capturar todos")
                     } else if ronda
                         .is_none_or(|r| dominio::pregunta_efectiva_de_ronda(hechos, r).is_none())
@@ -4069,7 +4174,7 @@ impl Puerta {
                 "revision-pares" => {
                     let con_salida: HashSet<&str> =
                         de("salida-investigador", "investigadorId").collect();
-                    let falta_pegar = self.pool.iter().any(|op| {
+                    let falta_pegar = esperados().any(|op| {
                         !con_salida.contains(op.as_str())
                             && !self.prompt_investigador.contains_key(op)
                     });
@@ -4286,6 +4391,11 @@ impl Puerta {
         if etapa == "investigacion" && self.paso_siguiente()?.etapa == "revision-pares" {
             etapa = "revision-pares";
         }
+        if retiros(hechos, &id).contains_key(proveedor_id)
+            && !self.roles.de_la_etapa(etapa).contains(&proveedor_id)
+        {
+            return Ok("fuera");
+        }
         let suyo = |h: &Hecho, tipo: &str, campo: &str| {
             es_de(h, tipo, &id) && h.texto(campo).and_then(Text::as_str) == Some(proveedor_id)
         };
@@ -4374,6 +4484,60 @@ impl Puerta {
             "por-pegar"
         })
     }
+}
+
+/// RON-020: quién salió de la ronda y en qué etapa.
+fn retiros<'h>(hechos: &'h [Hecho], ronda: &Text) -> HashMap<&'h str, &'h str> {
+    hechos
+        .iter()
+        .filter(|h| es_de(h, "retiro", ronda))
+        .filter_map(|h| {
+            Some((
+                h.texto("proveedorId")?.as_str()?,
+                h.texto("etapa")?.as_str()?,
+            ))
+        })
+        .collect()
+}
+
+/// Quién tiene una respuesta válida en la ronda: una captura con error (0 caracteres) no cuenta.
+fn con_respuesta<'h>(hechos: &'h [Hecho], ronda: &Text) -> HashSet<&'h str> {
+    hechos
+        .iter()
+        .filter(|h| {
+            es_de(h, "respuesta", ronda) && h.texto("error").is_none_or(|e| e.as_bytes().is_empty())
+        })
+        .filter_map(|h| h.texto("proveedorId").and_then(Text::as_str))
+        .collect()
+}
+
+/// RON-020: la línea de cada uno que salió de la ronda, para el final de «Condiciones de la ronda».
+fn seccion_retiros(
+    hechos: &[Hecho],
+    ronda: &Text,
+    codigo_de_proveedor: &HashMap<String, Option<String>>,
+    desfase_local: fn(SystemTime) -> i64,
+) -> Vec<String> {
+    hechos
+        .iter()
+        .filter(|h| es_de(h, "retiro", ronda))
+        .map(|h| {
+            let id = cadena_de(h.texto("proveedorId"));
+            let quien = chatcog::specs::provider_name(&id);
+            let hora = cadena_de(h.texto("retiradoEn"));
+            let hora = leer_utc(&hora).map_or(hora, |t| fecha_larga(t, desfase_local(t)));
+            if h.texto("etapa").and_then(Text::as_str) == Some("investigacion") {
+                return format!("{quien} quedó fuera en la investigación por decisión de quien dirigió la ronda ({hora}): no hay respuesta suya.");
+            }
+            let codigo = codigo_de_proveedor
+                .get(&id)
+                .cloned()
+                .flatten()
+                .map(|c| format!(" ({c})"))
+                .unwrap_or_default();
+            format!("{quien}{codigo} quedó fuera en la revisión de pares por decisión de quien dirigió la ronda ({hora}): los demás revisaron su respuesta, pero él no revisó la de nadie.")
+        })
+        .collect()
 }
 
 /// PART-033 (B2): los avisos de captura de la ronda para «Condiciones de la ronda», el último de cada panel y
@@ -9001,6 +9165,351 @@ sobre la dosis? Mostrar más"
             aviso_prompts_de_captura([("kimi", Some(&t2))], Some(&q2), "investigacion")
                 .starts_with("Prompt de usuario: coincide")
         );
+    }
+
+    // ------------------------------------------------------------ PART-076: seguir sin un investigador
+
+    /// Una ronda con las siete respuestas y las revisiones de pares de todos menos `falta`.
+    fn ronda_sin_la_revision_de(c: &Path, falta: &str) -> Puerta {
+        let mut p = con_investigacion(c, &pregunta_revision_pares());
+        for id in pool_puerta() {
+            let t = temporales(&p, &[(&format!("{id}.parcial"), pdf_de(1536))]);
+            p.registrar_archivos(&id, &[entrega("descarga", "a.pdf", Ok(t[0].clone()))])
+                .unwrap();
+        }
+        for op in pool_puerta() {
+            let o = p.armar_revision_pares(&op, false).unwrap();
+            p.revision_pares_pegada(&o);
+        }
+        let salida = &lote(&json_de("lecturas-de-una-ronda"), "investigadores2")[0];
+        let seis: Vec<Lectura> = pool_puerta()
+            .into_iter()
+            .filter(|id| id != falta)
+            .map(|id| Lectura {
+                id,
+                ..salida.clone()
+            })
+            .collect();
+        p.registrar_capturas(&seis, &confirmada).unwrap();
+        p
+    }
+
+    /// El código de cada proveedor según el sello de la ronda.
+    fn p_del_sello(c: &Path, p: &Puerta) -> HashMap<String, String> {
+        de_tipo(&hechos_de(c, p), "sello")
+            .map(|h| {
+                (
+                    s(h, "panelSourceId").unwrap().to_string(),
+                    s(h, "codigoEstable").unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn quien_es(c: &Path, p: &Puerta, codigo: &str) -> String {
+        p_del_sello(c, p)
+            .into_iter()
+            .find(|(_, k)| k == codigo)
+            .unwrap()
+            .0
+    }
+
+    /// Dónde se ven los P de una ronda: los adjuntos de la integración, la tabla del integrador y el informe.
+    fn p_visibles(p: &mut Puerta) -> (Vec<(String, String)>, String, Vec<String>) {
+        let pool = pool_puerta();
+        let mut adjuntos: Vec<(String, String)> = p
+            .archivos_para_etapa("integracion", "deepseek", &strs(&pool))
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.proveedor_id, a.nombre))
+            .collect();
+        adjuntos.sort();
+        let tabla = p.armar_integrador().unwrap().cuerpo_archivo;
+        let tabla = tabla
+            .to_string_lossy()
+            .lines()
+            .filter(|l| l.contains("H1") || l.contains("H2"))
+            .map(|l| l.split("[[CC-").next().unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(tabla.contains("P1"), "{tabla}");
+        let informe = informe_de(p)
+            .lines()
+            .filter(|l| l.starts_with("| P"))
+            .map(String::from)
+            .collect();
+        (adjuntos, tabla, informe)
+    }
+
+    fn informe_de(p: &mut Puerta) -> String {
+        let r = p.armar_informe(&HttpFalso::default(), &PdfFalso::default());
+        assert!(r.ok, "{}", r.mensaje);
+        let md = fs::read_dir(r.ruta.unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| e.path().extension().is_some_and(|x| x == "md"))
+            .unwrap();
+        fs::read_to_string(md.path()).unwrap()
+    }
+
+    /// AC1 y AC5: siete respuestas y seis revisiones de pares dejan la ronda en «Capturar todos»; sin el séptimo, el
+    /// paso es el del integrador, y sigue así al cerrar y abrir la app.
+    #[test]
+    fn sin_el_septimo_la_ronda_pasa_al_integrador_y_reabierta_tambien() {
+        let c = Carpeta::nueva("retiro-septimo");
+        let mut p = ronda_sin_la_revision_de(&c.0, "claude");
+        assert_eq!(p.paso_siguiente().unwrap().texto, "Capturar todos");
+        let ofrece = p.retirables().unwrap();
+        let mensaje = p.retirar_investigador("claude").unwrap();
+        assert_eq!(
+            p.paso_siguiente().unwrap().texto,
+            "Pegar el prompt del integrador"
+        );
+        assert_eq!(ofrece, Ok(vec!["claude".to_string()]));
+        assert_eq!(mensaje, "La ronda sigue sin Claude.");
+        assert_eq!(p.estado_de_panel("claude").unwrap(), "fuera");
+        assert_eq!(p.estado_de_panel("grok").unwrap(), "capturado");
+        assert_eq!(
+            p.situacion_de_panel("claude", "integracion", "fuera")
+                .unwrap(),
+            Situacion::default()
+        );
+
+        let mut q = reabierta(&c.0);
+        assert_eq!(
+            q.paso_siguiente().unwrap().texto,
+            "Pegar el prompt del integrador"
+        );
+        assert_eq!(q.estado_de_panel("claude").unwrap(), "fuera");
+        assert_eq!(q.rondas_anteriores()[0].etapa, "integracion");
+    }
+
+    /// AC2: los P de los adjuntos, de la tabla de hallazgos y del informe son los mismos antes y después del retiro,
+    /// también si el retirado es P1.
+    #[test]
+    fn los_p_no_cambian_con_el_retiro_ni_si_el_retirado_es_p1() {
+        // Quién es P1 sale de la semilla de la ronda, que es la misma en todas las carpetas.
+        let guia = Carpeta::nueva("retiro-guia");
+        let g = ronda_sin_la_revision_de(&guia.0, "");
+        for codigo in ["P1", "P4", "P7"] {
+            let quien = quien_es(&guia.0, &g, codigo);
+            let c = Carpeta::nueva(&format!("retiro-de-{codigo}"));
+            let mut p = ronda_sin_la_revision_de(&c.0, &quien);
+            let sello = p_del_sello(&c.0, &p);
+            assert_eq!(sello[&quien], codigo);
+            let antes = p_visibles(&mut p);
+            assert_eq!(antes.0.len(), 7);
+            assert_eq!(antes.2.len(), 7);
+            p.retirar_investigador(&quien).unwrap();
+            assert_eq!(p_visibles(&mut p), antes, "{codigo}");
+            for (proveedor, nombre) in &antes.0 {
+                assert_eq!(*nombre, format!("{}-1.pdf", sello[proveedor]));
+            }
+            assert_eq!(p_del_sello(&c.0, &p), sello);
+        }
+    }
+
+    /// C: con sello, los P salen de él y no de la posición: sacar a P1 del consejo en Ajustes no corre los demás, y
+    /// quien no está en el sello toma un número libre.
+    #[test]
+    fn con_sello_los_p_no_se_corren_si_cambia_el_consejo() {
+        let c = Carpeta::nueva("retiro-ajustes");
+        let mut p = ronda_sin_la_revision_de(&c.0, "claude");
+        let sello = p_del_sello(&c.0, &p);
+        let p1 = quien_es(&c.0, &p, "P1");
+        p.pool.retain(|x| *x != p1);
+        let pool = pool_puerta();
+        for a in p
+            .archivos_para_etapa("integracion", "deepseek", &strs(&pool))
+            .unwrap()
+        {
+            assert_eq!(a.nombre, format!("{}-1.pdf", sello[&a.proveedor_id]));
+        }
+        let leido = p.leer_registro().unwrap();
+        let ronda = Text::from(p.ronda_actual().unwrap());
+        let codigos = codigos_de_la_ronda(&leido, &ronda, &["nuevo", "claude", "grok"]);
+        assert_eq!(codigos["claude"], sello["claude"]);
+        assert_eq!(codigos["grok"], sello["grok"]);
+        assert_eq!(codigos["nuevo"], "P8");
+    }
+
+    /// AC3: quien cayó en la investigación queda fuera de todo: los otros seis se revisan entre ellos y nadie lee una
+    /// respuesta vacía.
+    #[test]
+    fn sin_respuesta_la_revision_de_pares_se_arma_con_los_otros_seis() {
+        for (caso, texto) in [("sin-captura", None), ("captura-vacia", Some(""))] {
+            let c = Carpeta::nueva(&format!("retiro-{caso}"));
+            let mut p = nueva_puerta(&c.0);
+            p.desfase_local = |_| -3 * 3600;
+            p.abrir_ronda("¿Pregunta de prueba?").unwrap();
+            let lecturas: Vec<Lectura> = pool_puerta()
+                .iter()
+                .filter(|id| *id != "kimi" || texto.is_some())
+                .map(|id| Lectura {
+                    text: if id == "kimi" {
+                        "".into()
+                    } else {
+                        x400(id).text
+                    },
+                    ..x400(id)
+                })
+                .collect();
+            p.registrar_capturas(&lecturas, &indeterminada).unwrap();
+            assert_eq!(p.paso_siguiente().unwrap().texto, "Capturar todos");
+            assert!(!p.investigacion_capturada_sin_partes().unwrap());
+            assert_eq!(p.retirables().unwrap(), Ok(vec!["kimi".to_string()]));
+            p.retirar_investigador("kimi").unwrap();
+            assert_eq!(
+                p.paso_siguiente().unwrap().accion,
+                "pegar-revision-pares",
+                "{caso}"
+            );
+            assert!(p.investigacion_capturada_sin_partes().unwrap());
+            assert!(p.armar_revision_pares("kimi", false).is_err());
+            let seis: Vec<String> = pool_puerta().into_iter().filter(|x| x != "kimi").collect();
+            for id in &seis {
+                let o = p.armar_revision_pares(id, false).unwrap();
+                let t = o.texto.to_string_lossy().into_owned();
+                assert!(t.starts_with("Vas a leer 5 respuestas"), "{t}");
+                assert_eq!(t.matches(&"x".repeat(400)).count(), 5);
+                p.revision_pares_pegada(&o);
+            }
+            let sello = p_del_sello(&c.0, &p);
+            assert_eq!(sello.len(), 6);
+            assert!(!sello.contains_key("kimi"));
+            assert_eq!(p.paso_siguiente().unwrap().texto, "Capturar todos");
+            let salida = &lote(&json_de("lecturas-de-una-ronda"), "investigadores2")[0];
+            let salidas: Vec<Lectura> = seis
+                .iter()
+                .map(|id| Lectura {
+                    id: id.clone(),
+                    ..salida.clone()
+                })
+                .collect();
+            p.registrar_capturas(&salidas, &indeterminada).unwrap();
+            assert_eq!(
+                de_tipo(&hechos_de(&c.0, &p), "salida-investigador").count(),
+                6
+            );
+            assert_eq!(p.paso_siguiente().unwrap().etapa, "integracion", "{caso}");
+            p.armar_integrador().unwrap();
+            todas_las_partes(&mut p);
+            let t = informe_de(&mut p);
+            assert_eq!(t.lines().filter(|l| l.starts_with("| P")).count(), 6);
+            assert!(t.contains("\n\nKimi quedó fuera en la investigación por decisión de quien dirigió la ronda (6 de octubre de 2026, 09:00): no hay respuesta suya.\n\n## Lo que este informe no dice"), "{t}");
+            assert!(!t.contains("| Kimi |") && !t.contains("**Kimi**"), "{t}");
+            assert!(t.contains("cómo se relacionan seis respuestas entre sí"));
+        }
+    }
+
+    /// AC4: nunca quedan menos de dos investigadores, y cuando no se ofrece se dice por qué.
+    #[test]
+    fn el_retiro_se_ofrece_solo_si_falta_alguien_y_quedan_dos() {
+        const NO_HAY: &str = "No hay una ronda abierta.";
+        const NO_ES: &str = "Solo mientras falta capturar a un investigador, en la investigación o en la revisión de pares.";
+        const DOS: &str = "Una ronda necesita al menos dos investigadores.";
+        let c = Carpeta::nueva("retiro-motivos");
+        let mut p = nueva_puerta(&c.0);
+        assert_eq!(p.retirables().unwrap(), Err(NO_HAY));
+        assert!(p.retirar_investigador("claude").is_err());
+        p.abrir_ronda("¿Pregunta de prueba?").unwrap();
+        assert_eq!(p.retirables().unwrap(), Ok(pool_puerta()));
+        let dos = ["chatgpt", "gemini"];
+        p.registrar_capturas(&dos.map(x400), &indeterminada)
+            .unwrap();
+        for id in pool_puerta().iter().filter(|x| !dos.contains(&x.as_str())) {
+            assert!(p.retirables().unwrap().unwrap().contains(id));
+            p.retirar_investigador(id).unwrap();
+        }
+        // Con dos investigadores con respuesta, la revisión de pares sigue y ya nadie sale.
+        assert_eq!(p.paso_siguiente().unwrap().etapa, "revision-pares");
+        assert_eq!(p.retirables().unwrap(), Err(DOS));
+        let lineas = lineas_de(&c.0, &p).len();
+        for id in ["gemini", "claude", "no-existe"] {
+            assert!(p.retirar_investigador(id).is_err(), "{id}");
+        }
+        assert_eq!(
+            lineas_de(&c.0, &p).len(),
+            lineas,
+            "un retiro negado no escribe"
+        );
+
+        let c = Carpeta::nueva("retiro-motivos-integracion");
+        let (mut p, _) = ronda_hasta_la_integracion(&c.0);
+        assert_eq!(p.retirables().unwrap(), Err(NO_ES));
+        assert!(p.retirar_investigador("claude").is_err());
+    }
+
+    /// Lo que llegue tarde del panel de quien salió no se registra, mientras los demás se siguen capturando: el
+    /// informe ya dice que no hay respuesta suya, o que no revisó la de nadie.
+    #[test]
+    fn lo_que_llega_tarde_de_un_retirado_no_se_registra() {
+        let c = Carpeta::nueva("retiro-tarde");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta de prueba?").unwrap();
+        p.retirar_investigador("kimi").unwrap();
+        let todas: Vec<Lectura> = pool_puerta().iter().map(|id| x400(id)).collect();
+        p.registrar_capturas(&todas, &indeterminada).unwrap();
+        let de = |p: &Puerta, tipo: &str, campo: &str, quien: &str| {
+            de_tipo(&hechos_de(&c.0, p), tipo)
+                .filter(|h| s(h, campo) == Some(quien))
+                .count()
+        };
+        assert_eq!(de(&p, "respuesta", "proveedorId", "kimi"), 0);
+        assert_eq!(de(&p, "respuesta", "proveedorId", "grok"), 1);
+        for id in pool_puerta().iter().filter(|x| *x != "kimi") {
+            let o = p.armar_revision_pares(id, false).unwrap();
+            p.revision_pares_pegada(&o);
+        }
+        p.retirar_investigador("claude").unwrap();
+        let salida = &lote(&json_de("lecturas-de-una-ronda"), "investigadores2")[0];
+        let tarde = ["kimi", "claude", "grok"].map(|id| Lectura {
+            id: id.into(),
+            ..salida.clone()
+        });
+        p.registrar_capturas(&tarde, &indeterminada).unwrap();
+        for (quien, n) in [("kimi", 0), ("claude", 0), ("grok", 1)] {
+            assert_eq!(de(&p, "salida-investigador", "investigadorId", quien), n);
+            assert_eq!(
+                de(&p, "respuesta", "proveedorId", quien),
+                usize::from(quien != "kimi")
+            );
+        }
+    }
+
+    /// AC6: quien cayó en la revisión de pares sigue en el informe, con su respuesta, y su línea va al final de
+    /// «Condiciones de la ronda».
+    #[test]
+    fn el_informe_dice_quien_quedo_fuera_en_la_revision_de_pares() {
+        let c = Carpeta::nueva("retiro-informe");
+        let mut p = ronda_sin_la_revision_de(&c.0, "claude");
+        let codigo = p_del_sello(&c.0, &p)["claude"].clone();
+        let sin = informe_de(&mut p);
+        assert!(!sin.contains("quedó fuera"), "{sin}");
+        p.retirar_investigador("claude").unwrap();
+        let t = informe_de(&mut p);
+        assert!(t.contains(&format!("\n\nClaude ({codigo}) quedó fuera en la revisión de pares por decisión de quien dirigió la ronda (6 de octubre de 2026, 09:00): los demás revisaron su respuesta, pero él no revisó la de nadie.\n\n## Lo que este informe no dice")), "{t}");
+        assert!(t.contains(&format!("| {codigo} | Claude |")), "{t}");
+    }
+
+    /// El retiro es un hecho nuevo del registro: se escribe una línea y ninguna anterior cambia.
+    #[test]
+    fn el_retiro_solo_agrega_una_linea_al_registro() {
+        let c = Carpeta::nueva("retiro-hecho");
+        let mut p = ronda_sin_la_revision_de(&c.0, "claude");
+        let antes = lineas_de(&c.0, &p);
+        p.retirar_investigador("claude").unwrap();
+        let despues = lineas_de(&c.0, &p);
+        assert_eq!(despues[..antes.len()], antes[..]);
+        assert_eq!(despues.len(), antes.len() + 1);
+        let leido = registro::leer(&format!("{}\n", despues.last().unwrap()));
+        let h = &leido.hechos[0];
+        assert_eq!(h.tipo(), "retiro");
+        assert_eq!(s(h, "rondaId"), p.ronda_actual());
+        assert_eq!(s(h, "proveedorId"), Some("claude"));
+        assert_eq!(s(h, "etapa"), Some("revision-pares"));
+        assert_eq!(s(h, "retiradoEn"), Some("2026-10-06T12:00:00.000Z"));
+        assert_eq!(h.a_linea(), despues.last().unwrap().as_bytes());
     }
 }
 

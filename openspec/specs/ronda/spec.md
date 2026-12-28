@@ -142,6 +142,13 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Prueba: `ronda_el_verificador_3_es_opcional_y_va_en_su_lugar` (crates/nucleo) ; pruebaronda «pegar en los tres verificadores» y el grupo «ronda con «Ninguno» de verificador 3»
 - Plataforma: ambas
 
+### RON-020 · Seguir sin un investigador (PART-076)
+- Qué hace: «Ronda…» → «Seguir sin un investigador…» saca a uno de los que falta capturar, en la investigación o en la revisión de pares, y la ronda sigue con los demás. Escribe un hecho «retiro» con la ronda, el proveedor, la etapa y la hora. Si ya había respondido, su respuesta sigue en la revisión de pares, en la integración y en el informe; solo deja de esperarse su revisión. Si no había respondido, queda fuera de todo. Los códigos P de la ronda no cambian. Nunca quedan menos de dos investigadores con respuesta.
+- Condición y resultado observable: con siete investigaciones y seis revisiones capturadas, seguir sin el séptimo deja el paso en «Pegar el prompt del integrador», y la tabla de hallazgos conserva los mismos P. Al cerrar y abrir la app, sigue fuera.
+- Fuente: ronda real del 2026-12-27, detenida porque un proveedor dejó de responder (D110, D113).
+- Prueba: automática — nucleo y pruebaronda.
+- Plataforma: ambas
+
 ### INV-RON-001 · Un rol nunca investiga
 - Qué nunca pasa: el integrador, un verificador o el redactor aparecen en el pool de investigadores.
 - Fuente: motor/Runtime/Roles.cs:146-147

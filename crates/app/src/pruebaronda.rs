@@ -468,6 +468,11 @@ pub async fn correr(i: Rc<Interfaz>, salida: &Path) -> i32 {
         let r = ronda_sin_tercero(&mut a, &i).await;
         a.grupo("ronda con «Ninguno» de verificador 3", r);
     }
+    marca("seguir sin un investigador");
+    if listo_para(&mut a, &i, "seguir sin un investigador").await {
+        let r = seguir_sin_un_investigador(&mut a, &i).await;
+        a.grupo("seguir sin un investigador", r);
+    }
     let (texto, mut codigo) = a.cerrar();
     if let Ok(_g) = MARCAS.lock() {
         TERMINO.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1566,6 +1571,18 @@ fn renglon(i: &Rc<Interfaz>, cual: &str, texto: &str, pulsar: bool) -> Option<bo
         i.menu_item(f as i32);
     }
     habilitado
+}
+
+/// Por qué ese renglón del menú «Ronda…» está deshabilitado; vacío si no lo está.
+fn motivo_en_ronda(i: &Rc<Interfaz>, texto: &str) -> Option<String> {
+    i.abrir_menu("ronda");
+    let motivo = i
+        .menu
+        .iter()
+        .find(|r| r.texto == texto)
+        .map(|r| r.motivo.to_string());
+    i.ui.set_menu_abierto(false);
+    motivo
 }
 
 fn revision_pares_de(i: &Interfaz, id: &str) -> Option<nucleo::puerta::RevisionPares> {
@@ -2994,6 +3011,205 @@ async fn roles(
     Ok(())
 }
 
+/// Una ronda nueva con esos investigadores y dos verificadores; dice si abrió sus paneles.
+async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+    let ui = &i.ui;
+    let idx = |id: &str| {
+        i.ids_op
+            .iter()
+            .position(|c| c == id)
+            .map_or(-1, |p| p as i32)
+    };
+    i.poner_investigadores(ids);
+    ui.set_idx_integrador(idx("deepseek"));
+    ui.set_idx_verificador1(idx("glm"));
+    ui.set_idx_verificador2(idx("qwen"));
+    ui.set_idx_verificador3(0);
+    ui.set_idx_redactor(idx("deepseek"));
+    ui.invoke_guardar();
+    ui.invoke_empezar();
+    if ronda_actual(i).await.is_some() {
+        i.dialogo_abandonar();
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || {
+        ids.iter().all(|id| i.panel_de(id).is_some())
+            && ui.get_paso_texto() == "Pegar la pregunta en los paneles"
+    })
+    .await
+}
+
+/// La investigación entera de esos investigadores, y su revisión de pares pegada y enviada.
+async fn investigar_y_enviar_la_revision(i: &Rc<Interfaz>, ids: &[&str]) -> Result<(), String> {
+    let ui = &i.ui;
+    let paso = || ui.get_paso_texto().to_string();
+    let resultado = || ui.get_resultado().to_string();
+    let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
+    ui.set_pregunta(LA_PREGUNTA.into());
+    ui.invoke_paso();
+    if hasta(5, || ui.get_capa_abierta()).await {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || resultado().starts_with("Pegada")).await;
+    con_el_boton(i, "investigacion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    for id in ids {
+        responder(i, id, &respuesta_de(id)).await?;
+    }
+    hasta(30, || {
+        paso() == format!("Capturar todos ({})", ids.len()) && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    if espera_las_partes(ui, 10).await {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || {
+        paso() == "Pegar la revisión de pares en los paneles" && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    if hasta(5, || ui.get_capa_abierta()).await {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(120, || {
+        resultado().starts_with("Revisión de pares pegada") && !ui.get_ocupado()
+    })
+    .await;
+    con_el_boton(i, "revision-pares", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    Ok(())
+}
+
+/// RON-020 (PART-076, AC1, AC4 y AC7): tres investigadores y dos revisiones de pares; con el teclado, la ronda sigue
+/// sin el tercero.
+async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
+    use nucleo::ronda as t;
+    let ui = &i.ui;
+    let w = lector::hwnd_de(ui.window()).ok_or("sin el HWND de la ventana")?;
+    let paso = || ui.get_paso_texto().to_string();
+    let resultado = || ui.get_resultado().to_string();
+    let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
+    let tres = ["chatgpt", "gemini", "claude"];
+    let abiertos = empezar_sin_tercero(i, &tres).await;
+    let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
+    a.anotar(
+        abiertos && motivo.as_deref() == Some(t::RETIRO_SIN_RONDA),
+        "sin una ronda abierta, no se puede seguir sin un investigador",
+        &format!("paneles {abiertos}; {motivo:?}"),
+    );
+
+    investigar_y_enviar_la_revision(i, &tres).await?;
+    for id in &tres[..2] {
+        let hallazgo = format!(
+            "CONVERGENCIA|ALCANCE|P1,P2|VERIFICADO|Coinciden ({id}); fuente https://example.org/{id}."
+        );
+        responder(i, id, &hallazgo).await?;
+        i.seleccionar(id);
+        hasta(30, || {
+            ui.get_accion_texto().starts_with("Capturar este panel") && habilitado()
+        })
+        .await;
+        ui.invoke_accion_panel();
+        hasta(30, || {
+            estado_en_la_lista(i, id) == "Capturado" && !ui.get_ocupado()
+        })
+        .await;
+    }
+    hasta(30, || paso() == "Capturar todos (1)" && habilitado()).await;
+    let espera = paso();
+    let abrir = || async {
+        let habilitado = renglon(i, "ronda", t::RETIRO_MENU, true);
+        habilitado == Some(true)
+            && hasta(10, || {
+                ui.get_capa_abierta() && ui.get_dialogo_opciones().row_count() > 0
+            })
+            .await
+    };
+    let abre = abrir().await;
+    let opciones: Vec<String> = ui
+        .get_dialogo_opciones()
+        .iter()
+        .map(|o| o.to_string())
+        .collect();
+    a.anotar(
+        espera == "Capturar todos (1)"
+            && abre
+            && ui.get_dialogo_titulo() == t::DIALOGO_RETIRO_TITULO
+            && ui.get_dialogo_texto() == t::DIALOGO_RETIRO_TEXTO
+            && opciones == ["Seguir sin Claude"],
+        "el diálogo ofrece seguir solo sin quien falta capturar",
+        &format!("«{espera}»; abre {abre}; {opciones:?}"),
+    );
+
+    // AC7: cada botón se anuncia con su nombre y el foco empieza en «Cancelar».
+    esperar(500).await;
+    let botones = uia(w, |u| {
+        let nodos = u.nodos()?;
+        let desde = nodos
+            .iter()
+            .position(|n| n.tipo == GRUPO && n.nombre == t::DIALOGO_RETIRO_TITULO)
+            .ok_or("sin el diálogo en el árbol")?;
+        let nombres: Vec<String> = nodos[desde..]
+            .iter()
+            .filter(|n| n.tipo == lector::BOTON)
+            .map(|n| n.nombre.clone())
+            .collect();
+        Ok((nombres, u.enfocado()?.nombre))
+    })
+    .await;
+    a.anotar(
+        botones
+            == Ok((
+                vec!["Seguir sin Claude".into(), "Cancelar".into()],
+                "Cancelar".into(),
+            )),
+        "cada botón del diálogo se anuncia con su nombre y el foco empieza en «Cancelar»",
+        &format!("{botones:?}"),
+    );
+    let antes = lineas_del_registro(i).await;
+    let escape = pulsar(w, &[ESC]).await;
+    let sin_cambios =
+        !ui.get_capa_abierta() && lineas_del_registro(i).await == antes && paso() == espera;
+    a.anotar(
+        escape && sin_cambios,
+        "Escape cierra el diálogo y la ronda queda igual",
+        &format!("tecla {escape}; sin cambios {sin_cambios}; {antes} líneas"),
+    );
+
+    // AC1 y AC7: Tab llega a la opción e Intro la elige.
+    let otra_vez = abrir().await;
+    esperar(500).await;
+    let tab = pulsar(w, &[TAB]).await;
+    let foco = uia(w, |u| Ok(u.enfocado()?.nombre)).await;
+    let intro = pulsar(w, &[ENTER]).await;
+    hasta(30, || {
+        paso() == "Pegar el prompt del integrador" && habilitado()
+    })
+    .await;
+    let despues = lineas_del_registro(i).await;
+    let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
+    let fila = estado_en_la_lista(i, "claude");
+    a.anotar(
+        otra_vez
+            && tab
+            && foco.as_deref() == Ok("Seguir sin Claude")
+            && intro
+            && resultado() == "La ronda sigue sin Claude."
+            && despues == antes + 1
+            && paso() == "Pegar el prompt del integrador"
+            && fila == "Fuera de la ronda"
+            && motivo.as_deref() == Some(t::RETIRO_NADIE_FALTA),
+        "con Tab e Intro, la ronda sigue sin ese investigador",
+        &format!(
+            "Tab {tab} → {foco:?}; Intro {intro} → «{}»; «{espera}» → «{}»; Claude «{fila}»; {antes} → {despues} líneas; {motivo:?}",
+            resultado(),
+            paso()
+        ),
+    );
+    Ok(())
+}
+
 /// PART-056 (AC1): otra ronda de punta a punta, con «Ninguno» de verificador 3: dos investigadores, dos verificadores
 /// y nada de Perplexity, ni en los paneles ni en el informe.
 async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
@@ -3013,32 +3229,10 @@ async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Str
             .map(|r| r.en_la_vista())
             .unwrap_or_default()
     };
-    let idx = |id: &str| {
-        i.ids_op
-            .iter()
-            .position(|c| c == id)
-            .map_or(-1, |p| p as i32)
-    };
     let dos = ["chatgpt", "gemini"];
-    i.poner_investigadores(&dos);
-    ui.set_idx_integrador(idx("deepseek"));
-    ui.set_idx_verificador1(idx("glm"));
-    ui.set_idx_verificador2(idx("qwen"));
-    ui.set_idx_verificador3(0);
-    ui.set_idx_redactor(idx("deepseek"));
-    ui.invoke_guardar();
+    let abiertos = empezar_sin_tercero(i, &dos).await;
     let guardado =
         std::fs::read_to_string(i.datos.join(nucleo::ronda::ARCHIVO_SELECCION)).unwrap_or_default();
-    ui.invoke_empezar();
-    if ronda_actual(i).await.is_some() {
-        i.dialogo_abandonar();
-        ui.invoke_dialogo_aceptar();
-    }
-    let abiertos = hasta(60, || {
-        dos.iter().all(|id| i.panel_de(id).is_some())
-            && paso() == "Pegar la pregunta en los paneles"
-    })
-    .await;
     let roles = i.ronda.borrow().as_ref().map(|r| r.roles.clone());
     a.anotar(
         guardado.contains("\"verificador3\": \"\"")
@@ -3053,39 +3247,14 @@ async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Str
         ),
     );
 
-    // Investigación.
-    ui.set_pregunta(LA_PREGUNTA.into());
-    ui.invoke_paso();
-    if hasta(5, || ui.get_capa_abierta()).await {
-        ui.invoke_dialogo_aceptar();
-    }
-    hasta(60, || resultado().starts_with("Pegada")).await;
-    con_el_boton(i, "investigacion", true).await;
-    hasta(30, || resultado().starts_with("Enviado")).await;
-    for id in dos {
-        responder(i, id, &respuesta_de(id)).await?;
-    }
-    hasta(30, || paso() == "Capturar todos (2)" && habilitado()).await;
-    ui.invoke_paso();
-    if espera_las_partes(ui, 10).await {
-        ui.invoke_dialogo_aceptar();
-    }
-
-    // Revisión de pares.
-    hasta(60, || {
-        paso() == "Pegar la revisión de pares en los paneles" && habilitado()
-    })
-    .await;
-    ui.invoke_paso();
-    if hasta(5, || ui.get_capa_abierta()).await {
-        ui.invoke_dialogo_aceptar();
-    }
-    hasta(120, || {
-        resultado().starts_with("Revisión de pares pegada") && !ui.get_ocupado()
-    })
-    .await;
-    con_el_boton(i, "revision-pares", true).await;
-    hasta(30, || resultado().starts_with("Enviado")).await;
+    investigar_y_enviar_la_revision(i, &dos).await?;
+    // RON-020 (PART-076, AC4): con dos investigadores, seguir sin uno no se ofrece y dice por qué.
+    let motivo = motivo_en_ronda(i, nucleo::ronda::RETIRO_MENU);
+    a.anotar(
+        motivo.as_deref() == Some(nucleo::ronda::RETIRO_QUEDAN_DOS),
+        "con dos investigadores, no se puede seguir sin uno",
+        &format!("{motivo:?}"),
+    );
     for id in dos {
         let hallazgo = format!(
             "CONVERGENCIA|ALCANCE|P1,P2|VERIFICADO|Las dos coinciden ({id}); fuente https://example.org/{id}."

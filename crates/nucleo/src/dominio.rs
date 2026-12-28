@@ -15,7 +15,7 @@ fn de_ronda<'a: 'b, 'b>(
 }
 
 /// REG-012: la etapa de la ronda sale de los hechos. Cuenta investigadores DISTINTOS: un investigador
-/// recapturado no cuenta dos veces.
+/// recapturado no cuenta dos veces. RON-020: a quien salió de la ronda ya no se lo espera.
 pub fn etapa_de_ronda(
     hechos: &[Hecho],
     ronda_id: &Text,
@@ -35,6 +35,7 @@ pub fn etapa_de_ronda(
     }
     let mut investigadores: Vec<Option<&Text>> = de_ronda(hechos, "salida-investigador", ronda_id)
         .map(|h| h.texto("investigadorId"))
+        .chain(de_ronda(hechos, "retiro", ronda_id).map(|h| h.texto("proveedorId")))
         .collect();
     investigadores.sort();
     investigadores.dedup();

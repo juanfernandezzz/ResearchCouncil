@@ -733,12 +733,12 @@ pub struct CuerposPorInvestigador {
 }
 
 /// Los cuerpos de todos los investigadores. `respuestas` es exactamente el pool y `pool_orden` el mismo
-/// conjunto en el orden declarado; los P# salen de `orden_p` (PART-058: el del sello o el de orden_de_los_p). El
+/// conjunto en el orden declarado; `codigos` es el P# de cada uno (PART-058: el del sello o el de orden_de_los_p). El
 /// token va inyectado para las pruebas.
 pub fn armar_cuerpos_por_investigador(
     respuestas: &[RespuestaParaOperar],
     pool_orden: &[&str],
-    orden_p: &[&str],
+    codigos: &HashMap<String, String>,
     semilla: u32,
     d: &Delatores,
     generar_token: &mut dyn FnMut() -> String,
@@ -763,7 +763,6 @@ pub fn armar_cuerpos_por_investigador(
     // Cada respuesta limpia pasa a Texto una sola vez; los cuerpos de los investigadores la clonan.
     let limpios_texto: Vec<Text> = limpios.iter().map(|c| Text::from_utf16(c)).collect();
     let suma_total: usize = largo_por.values().sum();
-    let codigos = codigos_estables(orden_p);
     let codigo_de = |id: &str| codigos.get(id).cloned().unwrap_or_default();
 
     let mut cuerpos = Vec::with_capacity(pool_orden.len());
@@ -1709,10 +1708,12 @@ mod pruebas {
                 urls_citadas: vec![],
             })
             .collect();
-        let a = armar_cuerpos_por_investigador(&respuestas, &pool, &pool, 7, &todos(), &mut || {
-            "t".into()
-        })
-        .unwrap();
+        let codigos = codigos_estables(&pool);
+        let a =
+            armar_cuerpos_por_investigador(&respuestas, &pool, &codigos, 7, &todos(), &mut || {
+                "t".into()
+            })
+            .unwrap();
         assert_eq!(a.cuerpos.len(), pool.len());
         for k in &a.cuerpos {
             let mut incluidos = k.proveedores_incluidos.clone();

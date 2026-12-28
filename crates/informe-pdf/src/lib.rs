@@ -415,6 +415,82 @@ mod pruebas {
         d
     }
 
+    /// El texto de un PDF, glifo por glifo, con un salto donde cambia el renglón o la página.
+    fn texto_de(pdf: Vec<u8>) -> String {
+        use hayro_interpret::hayro_cmap::BfString;
+        use hayro_interpret::{
+            BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
+            InterpreterSettings, Paint, PathDrawMode, SoftMask, font::Glyph, interpret_page,
+        };
+        use kurbo::{Affine, BezPath, Rect};
+        #[derive(Default)]
+        struct Lector {
+            texto: String,
+            renglon: Option<i64>,
+        }
+        impl<'a> Device<'a> for Lector {
+            fn set_soft_mask(&mut self, _: Option<SoftMask<'a>>) {}
+            fn set_blend_mode(&mut self, _: BlendMode) {}
+            fn draw_path(&mut self, _: &BezPath, _: Affine, _: &Paint<'a>, _: &PathDrawMode) {}
+            fn push_clip_path(&mut self, _: &ClipPath) {}
+            fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+            fn draw_glyph(
+                &mut self,
+                g: &Glyph<'a>,
+                t: Affine,
+                de_glifo: Affine,
+                _: &Paint<'a>,
+                _: &GlyphDrawMode,
+            ) {
+                let y = ((t * de_glifo).as_coeffs()[5] * 10.0).round() as i64;
+                if self.renglon.replace(y).is_some_and(|antes| antes != y) {
+                    self.texto.push('\n');
+                }
+                match g.as_unicode() {
+                    Some(BfString::Char(c)) => self.texto.push(c),
+                    Some(BfString::String(s)) => self.texto.push_str(&s),
+                    None => self.texto.push(char::REPLACEMENT_CHARACTER),
+                }
+            }
+            fn draw_image(&mut self, _: Image<'a, '_>, _: Affine) {}
+            fn pop_clip_path(&mut self) {}
+            fn pop_transparency_group(&mut self) {}
+        }
+        let pdf = hayro_interpret::hayro_syntax::Pdf::new(pdf).unwrap();
+        let cache = InterpreterCache::new();
+        let mut lector = Lector::default();
+        for pagina in pdf.pages().iter() {
+            let mut contexto = Context::new(
+                Affine::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+                &cache,
+                pdf.xref(),
+                InterpreterSettings::default(),
+            );
+            interpret_page(pagina, &mut contexto, &mut lector);
+            lector.renglon = Some(i64::MIN);
+        }
+        lector.texto
+    }
+
+    // RON-020 (PART-076, AC6): las líneas del informe que dicen quién quedó fuera también se leen en el PDF.
+    #[test]
+    fn el_pdf_dice_quien_quedo_fuera_de_la_ronda() {
+        let lineas = [
+            "Consensus (P7) quedó fuera en la revisión de pares por decisión de quien dirigió la ronda (28 de diciembre de 2026, 09:00): los demás revisaron su respuesta, pero él no revisó la de nadie.",
+            "Kimi quedó fuera en la investigación por decisión de quien dirigió la ronda (28 de diciembre de 2026, 09:05): no hay respuesta suya.",
+        ];
+        let md = format!(
+            "## Condiciones de la ronda\n\n| Investigador | Modelo |\n|---|---|\n| Consensus | x |\n\n{}\n\n## Lo que este informe no dice\n",
+            lineas.join("\n\n")
+        );
+        let leido = texto_de(pdf_bytes(&Text::from(md), "Informe").unwrap());
+        let seguido = leido.split_whitespace().collect::<Vec<_>>().join(" ");
+        for l in lineas {
+            assert!(seguido.contains(l), "falta «{l}» en:\n{leido}");
+        }
+    }
+
     // INF-014: cada página mide 612 x 792 pt.
     #[test]
     fn informe_cada_pagina_es_carta() {

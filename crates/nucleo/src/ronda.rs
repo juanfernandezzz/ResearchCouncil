@@ -83,6 +83,20 @@ pub const DIALOGO_ABANDONAR_TEXTO: &str = "La ronda queda en el registro tal com
 pub const DIALOGO_ABANDONAR_BOTON: &str = "Abandonar la ronda";
 pub const ABANDONADA: &str = "Ronda abandonada. Escribe la pregunta nueva.";
 
+// RON-020 (PART-076): seguir la ronda sin un investigador que falta capturar.
+pub const RETIRO_MENU: &str = "Seguir sin un investigador…";
+pub const RETIRO_SIN_RONDA: &str = "No hay una ronda abierta.";
+pub const RETIRO_NADIE_FALTA: &str = "Solo mientras falta capturar a un investigador, en la investigación o en la revisión de pares.";
+pub const RETIRO_QUEDAN_DOS: &str = "Una ronda necesita al menos dos investigadores.";
+pub const DIALOGO_RETIRO_TITULO: &str = "Seguir sin un investigador";
+pub const DIALOGO_RETIRO_TEXTO: &str = "Elige a quién no esperar en esta ronda. Si ya respondió la pregunta, los demás igual revisan su respuesta; si no, queda fuera. No se puede deshacer en esta ronda, y el informe lo dice.";
+pub fn retiro_boton(id: &str) -> String {
+    format!("Seguir sin {}", chatcog::specs::provider_name(id))
+}
+pub fn retiro_hecho(id: &str) -> String {
+    format!("La ronda sigue sin {}.", chatcog::specs::provider_name(id))
+}
+
 /// Quién integra, verifica (D62: dos; PART-056: más un tercero opcional) y redacta.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolesElegidos {
@@ -570,6 +584,7 @@ pub fn icono_y_palabra(estado: &str) -> (&'static str, &'static str) {
         "pegado" => ("pegado", "Pegado"),
         "capturado" => ("capturado", "Capturado"),
         "con-problema" => ("problema", "Con problema"),
+        "fuera" => ("", "Fuera de la ronda"),
         _ => ("", ""),
     }
 }

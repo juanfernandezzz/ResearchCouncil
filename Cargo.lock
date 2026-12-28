@@ -3322,6 +3322,8 @@ name = "informe-pdf"
 version = "0.1.0"
 dependencies = [
  "chatcog",
+ "hayro-interpret",
+ "kurbo",
  "nucleo",
  "pulldown-cmark",
  "typst",

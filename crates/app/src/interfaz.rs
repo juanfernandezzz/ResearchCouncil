@@ -130,6 +130,8 @@ struct Vista {
     sin_ronda: bool,
     sin_informe: bool,
     sin_verificacion: bool,
+    /// RON-020: por qué ahora no se puede seguir sin un investigador.
+    sin_retiro: Option<&'static str>,
     /// PART-059 (AC3): la fase en que se registra una captura.
     fase: &'static str,
 }
@@ -1709,6 +1711,7 @@ impl Interfaz {
                 Some(i) => p.situacion_de_panel(&pedido[i], paso.etapa, estados[i])?,
                 None => Situacion::default(),
             };
+            let sin_retiro = p.retirables()?.err();
             let ronda_actual = p.ronda_actual().map(String::from);
             let (sin_informe, sin_verificacion) = match &ronda_actual {
                 None => (true, true),
@@ -1730,6 +1733,7 @@ impl Interfaz {
                 ronda_actual,
                 sin_informe,
                 sin_verificacion,
+                sin_retiro,
                 fase,
             ))
         });
@@ -1746,6 +1750,7 @@ impl Interfaz {
                     ronda_actual,
                     sin_informe,
                     sin_verificacion,
+                    sin_retiro,
                     fase,
                 )) => {
                     let Some(x) = yo.upgrade() else { return };
@@ -1800,6 +1805,7 @@ impl Interfaz {
                         sin_ronda: ronda_actual.is_none(),
                         sin_informe,
                         sin_verificacion,
+                        sin_retiro,
                         fase,
                     };
                     mostrar_ronda(&ui, &filas, &r, &ids, &paso, &estados, &situacion)
@@ -2666,6 +2672,66 @@ impl Interfaz {
                 });
             }),
         );
+    }
+
+    /// RON-020: a quién no esperar, un botón por cada investigador que falta. El foco empieza en «Cancelar»: en esta
+    /// ronda no se puede deshacer.
+    async fn dialogo_retirar(self: Rc<Self>, r: &Rc<Ronda>) {
+        let ids = match r
+            .nucleo
+            .pedir(|p| p.retirables())
+            .await
+            .and_then(|x| x.map_err(|e| e.to_string()))
+        {
+            Ok(Ok(ids)) => ids,
+            Ok(Err(motivo)) => return self.resultado(motivo, true),
+            Err(e) => return self.resultado(&e, true),
+        };
+        if r.ocupado.get() || self.ui.get_capa_abierta() {
+            return;
+        }
+        let botones: Vec<SharedString> = ids
+            .iter()
+            .map(|id| texto(&ronda::retiro_boton(id)))
+            .collect();
+        self.abrir_dialogo(
+            ronda::DIALOGO_RETIRO_TITULO,
+            ronda::DIALOGO_RETIRO_TEXTO,
+            false,
+            None,
+            "",
+            Box::new(move |x, elegido, _| {
+                let Some(id) = ids
+                    .into_iter()
+                    .find(|id| ronda::retiro_boton(id) == elegido)
+                else {
+                    return;
+                };
+                x.en_accion(move |x, r| async move { x.retirar(&r, id).await });
+            }),
+        );
+        self.ui
+            .set_dialogo_opciones(modelo(&Rc::new(VecModel::from(botones))));
+        self.ui.set_dialogo_foco_en_cancelar(true);
+    }
+
+    async fn retirar(&self, r: &Rc<Ronda>, id: String) {
+        let quien = id.clone();
+        match r
+            .nucleo
+            .pedir(move |p| p.retirar_investigador(&quien))
+            .await
+            .and_then(|x| x.map_err(|e| e.to_string()))
+        {
+            Ok(t) => {
+                // Nada de lo que se recordaba de su panel vuelve a pedir que se pegue o se envíe.
+                r.falla_revision_pares.borrow_mut().remove(&id);
+                r.falla_envio.borrow_mut().remove(&id);
+                r.web.forget(&id);
+                self.resultado(&t, false);
+            }
+            Err(e) => self.resultado(&e, true),
+        }
     }
 
     /// Lo que se pide desde un menú: toma la acción, corre `f` y la suelta.
@@ -3791,6 +3857,10 @@ impl Interfaz {
         let Some(v) = visible else {
             return Vec::new();
         };
+        // RON-020: a quien salió de la ronda no se le pega ni se lo captura.
+        if vista.estados.get(&v) == Some(&"fuera") {
+            return Vec::new();
+        }
         let sin_pagina = r
             .web
             .panel(&v)
@@ -3892,7 +3962,14 @@ impl Interfaz {
     /// Los paneles que la etapa actual pega.
     fn paneles_de_la_etapa(r: &Ronda) -> Vec<String> {
         match r.etapa.get() {
-            "investigacion" | "revision-pares" => r.investigadores.clone(),
+            "investigacion" | "revision-pares" => {
+                let vista = r.vista.borrow();
+                r.investigadores
+                    .iter()
+                    .filter(|id| vista.estados.get(*id) != Some(&"fuera"))
+                    .cloned()
+                    .collect()
+            }
             e @ ("integracion" | "verificacion" | "redaccion") => r
                 .roles
                 .de_la_etapa(e)
@@ -4296,6 +4373,20 @@ impl Interfaz {
             ),
             (
                 grupo.clone(),
+                ronda::RETIRO_MENU.into(),
+                vista.sin_retiro.map(String::from),
+                Rc::new(|x: &Rc<Interfaz>| {
+                    let x = x.clone();
+                    let _ = slint::spawn_local(async move {
+                        let r = x.ronda.borrow().clone();
+                        if let Some(r) = r {
+                            x.dialogo_retirar(&r).await;
+                        }
+                    });
+                }),
+            ),
+            (
+                grupo.clone(),
                 "Partes del informe…".into(),
                 if sin_ronda {
                     Some("No hay una ronda abierta.".to_string())
@@ -4359,6 +4450,7 @@ impl Interfaz {
         self.casillas.set_vec(Vec::new());
         ui.set_dialogo_casillas(modelo(&self.casillas));
         ui.set_dialogo_guarda_al_cerrar(false);
+        ui.set_dialogo_opciones(Default::default());
         ui.set_dialogo_aceptar_texto(texto(aceptar));
         ui.set_dialogo_cancelar_texto("Cancelar".into());
         ui.set_dialogo_foco_en_cancelar(false);
@@ -4787,7 +4879,7 @@ fn mostrar_ronda(
     ui.set_paso_habilitado(habilitado);
     ui.set_ocupado(r.ocupado.get());
     ui.set_frase(texto(paso.recordatorio));
-    let n = r.investigadores.len();
+    let n = de_investigadores.iter().filter(|e| **e != "fuera").count();
     let investigacion = paso.etapa == "investigacion";
     ui.set_contadores(texto(&if investigacion {
         format!(
