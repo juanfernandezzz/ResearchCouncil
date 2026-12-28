@@ -12,7 +12,8 @@ function Convert-Svg([string]$svg, [int]$lado, [string]$png) {
     if ($LASTEXITCODE -ne 0) { throw "resvg fallo con $png" }
 }
 
-Convert-Svg $normal 256 (Join-Path $salida 'researchcouncil-256.png')
+# El de la ventana va con el trazo grueso: Windows lo achica a 16 o 24 px en la barra, y el anillo fino se pierde.
+Convert-Svg $chico 256 (Join-Path $salida 'researchcouncil-256.png')
 # WizardSmallImageFile: los lados por escala (100 a 250 %) de la ayuda de Inno Setup.
 foreach ($l in 58, 77, 97, 116, 124, 143, 159) { Convert-Svg $normal $l (Join-Path $salida "asistente-$l.png") }
 
@@ -20,7 +21,7 @@ $lados = 16, 20, 24, 32, 40, 48, 64, 256
 $imagenes = @()
 foreach ($l in $lados) {
     $t = [IO.Path]::GetTempFileName()
-    Convert-Svg $(if ($l -le 24) { $chico } else { $normal }) $l $t
+    Convert-Svg $(if ($l -le 48) { $chico } else { $normal }) $l $t
     $imagenes += , [IO.File]::ReadAllBytes($t)
     Remove-Item -LiteralPath $t
 }

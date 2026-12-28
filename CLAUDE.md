@@ -16,7 +16,7 @@ Single-context: un `CONTEXT.md` y `docs/adr/`. See `docs/agents/domain.md`.
 
 ## CI y verificación
 
-- Después de cada `git push` esperas la corrida del CI de ese commit con `gh run watch <id> --exit-status`, con su salida descartada, y no sigues con otra tarea hasta que termine. El hook `scripts/hooks/tras-push.ps1` lo hace solo.
+- Después de cada `git push` esperas la corrida del CI de ese commit con `gh run watch <id> --exit-status`, con su salida descartada, y no sigues con otra tarea hasta que termine. El hook `scripts/hooks/tras-push.ps1` lo hace solo. En la nube los hooks no corren: la esperas tú.
 - Si la corrida falla, lees solo el resumen que deja el hook (las anotaciones o las primeras líneas del error, nunca el log completo), arreglas la causa y vuelves a subir.
 - El trabajo `verus` corre antes que todo; si falla, no se compila nada.
 - Al cerrar una tarea, el hook `scripts/hooks/al-cerrar.ps1` revisa que la última corrida de tu rama esté en verde.

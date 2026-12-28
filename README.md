@@ -39,9 +39,9 @@ Por ahora, solo Windows. Descarga ResearchCouncil-instalador.exe de la [última 
 
 ## Hecho con ChatCOG
 
-<a href="https://github.com/juanfernandezzz/chatcog"><img src="marca/chatcog.svg" width="48" alt="Ícono de ChatCOG"></a>
+<a href="https://github.com/juanfernandezzz/ChatCOG"><img src="marca/chatcog.svg" width="48" alt="Ícono de ChatCOG"></a>
 
-[ChatCOG](https://github.com/juanfernandezzz/chatcog) es el motor que abre las páginas de los proveedores, pega, envía con tu «Sí» y lee las respuestas.
+[ChatCOG](https://github.com/juanfernandezzz/ChatCOG) es el motor que abre las páginas de los proveedores, pega, envía con tu «Sí» y lee las respuestas.
 
 ## Licencia
 

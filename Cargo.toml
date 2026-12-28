@@ -8,7 +8,7 @@ edition = "2024"
 license = "MIT"
 publish = false
 
-# El motor, fijado a un tag. Para trabajar con una copia local: scripts/motor-local.ps1.
+# El motor, fijado a un tag. Para trabajar con una copia local: AGENTS.md, «Motor y app».
 [workspace.dependencies]
 chatcog = { git = "https://github.com/juanfernandezzz/ChatCOG", rev = "83939d7718e0cdce6b7ecddb298a7e01a44964fe" }
 
