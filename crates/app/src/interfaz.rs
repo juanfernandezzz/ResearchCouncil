@@ -2574,19 +2574,23 @@ impl Interfaz {
                 );
             }
         }
-        // PART-037 (C2): la primera vez que todos los investigadores quedan capturados sin error, y la ronda
-        // todavía no tiene su elección de partes, se pregunta qué partes conservar en el informe.
         if ids.iter().any(|i| r.investigadores.contains(i)) {
-            let pendiente = r
-                .nucleo
-                .pedir(|p| p.investigacion_capturada_sin_partes())
-                .await;
-            if let (Ok(Ok(true)), Some(x)) = (pendiente, self.yo().upgrade()) {
-                self.refrescar();
-                x.dialogo_partes(&r, false).await;
-            }
+            self.preguntar_las_partes(&r).await;
         }
         self.refrescar();
+    }
+
+    /// PART-037 (C2): la primera vez que todos los investigadores quedan capturados sin error, y la ronda todavía no
+    /// tiene su elección de partes, se pregunta qué partes conservar en el informe.
+    async fn preguntar_las_partes(&self, r: &Rc<Ronda>) {
+        let pendiente = r
+            .nucleo
+            .pedir(|p| p.investigacion_capturada_sin_partes())
+            .await;
+        if let (Ok(Ok(true)), Some(x)) = (pendiente, self.yo().upgrade()) {
+            self.refrescar();
+            x.dialogo_partes(r, false).await;
+        }
     }
 
     /// «Capturar lo que ya está en los paneles»: todos los investigadores, aunque no se haya pegado nada.
@@ -2729,6 +2733,8 @@ impl Interfaz {
                 r.falla_envio.borrow_mut().remove(&id);
                 r.web.forget(&id);
                 self.resultado(&t, false);
+                // Sin quien faltaba, la investigación puede haber quedado capturada entera.
+                self.preguntar_las_partes(r).await;
             }
             Err(e) => self.resultado(&e, true),
         }

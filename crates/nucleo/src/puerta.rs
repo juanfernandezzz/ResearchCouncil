@@ -1370,7 +1370,7 @@ impl Puerta {
                     etapa: dominio::etapa_de_ronda(
                         hechos,
                         ronda_id.as_ref().unwrap_or(&Text::default()),
-                        self.pool.len(),
+                        &self.pool,
                     ),
                     carpeta_informe: informes
                         .iter()
@@ -2230,9 +2230,9 @@ impl Puerta {
         let (verificaciones, sello) = revision_pares::anonimizar_verificaciones(
             &salidas,
             &ronda.texto("semilla").cloned().unwrap_or_default(),
-            // INV-RED-001: el redactor tampoco ve los nombres de los verificadores.
+            // INV-RED-001: el redactor tampoco ve los nombres de los verificadores, ni el de quien quedó fuera.
             &revision_pares::Delatores::de_la_ronda(&self.specs, &{
-                let mut todos: Vec<&str> = pool.to_vec();
+                let mut todos = strs(&self.pool);
                 for (v, _) in &salidas {
                     if !todos.contains(&v.as_str()) {
                         todos.push(v);
@@ -3365,7 +3365,7 @@ impl Puerta {
     /// PART-059 (AC2): la redacción espera a que estén capturados todos los verificadores de la ronda.
     /// Una ronda con la respuesta del redactor ya registrada queda en la redacción, aunque cambien los roles.
     fn etapa_vigente(&self, hechos: &[Hecho], ronda_id: &Text) -> &'static str {
-        let etapa = dominio::etapa_de_ronda(hechos, ronda_id, self.pool.len());
+        let etapa = dominio::etapa_de_ronda(hechos, ronda_id, &self.pool);
         if etapa != "redaccion"
             || hechos
                 .iter()
@@ -9438,6 +9438,81 @@ sobre la dosis? Mostrar más"
         let (mut p, _) = ronda_hasta_la_integracion(&c.0);
         assert_eq!(p.retirables().unwrap(), Err(NO_ES));
         assert!(p.retirar_investigador("claude").is_err());
+    }
+
+    /// Kimi quedó fuera en la investigación; los otros seis respondieron y tienen su revisión de pares pegada.
+    fn seis_en_la_revision_sin_kimi(c: &Path) -> (Puerta, Vec<Lectura>) {
+        let mut p = nueva_puerta(c);
+        p.abrir_ronda("¿Pregunta de prueba?").unwrap();
+        p.retirar_investigador("kimi").unwrap();
+        let seis: Vec<String> = pool_puerta().into_iter().filter(|x| x != "kimi").collect();
+        let respuestas: Vec<Lectura> = seis.iter().map(|id| x400(id)).collect();
+        p.registrar_capturas(&respuestas, &indeterminada).unwrap();
+        let salida = &lote(&json_de("lecturas-de-una-ronda"), "investigadores2")[0];
+        let mut salidas = Vec::new();
+        for id in seis {
+            let o = p.armar_revision_pares(&id, false).unwrap();
+            p.revision_pares_pegada(&o);
+            salidas.push(Lectura {
+                id,
+                ..salida.clone()
+            });
+        }
+        (p, salidas)
+    }
+
+    /// Quien quedó fuera y después salió del consejo en Ajustes no cuenta por otro: la ronda sigue esperando la
+    /// revisión de pares que falta.
+    #[test]
+    fn un_retirado_que_ya_no_esta_en_el_consejo_no_adelanta_la_ronda() {
+        let c = Carpeta::nueva("retiro-y-ajustes");
+        let (mut p, salidas) = seis_en_la_revision_sin_kimi(&c.0);
+        p.pool.retain(|x| x != "kimi");
+        let falta = salidas[5].id.clone();
+        p.registrar_capturas(&salidas[..5], &indeterminada).unwrap();
+        assert_eq!(p.paso_siguiente().unwrap().etapa, "revision-pares");
+        assert_eq!(p.rondas_anteriores()[0].etapa, "revision-pares");
+        assert_eq!(p.retirables().unwrap(), Ok(vec![falta]));
+        p.registrar_capturas(&salidas[5..], &indeterminada).unwrap();
+        assert_eq!(p.paso_siguiente().unwrap().etapa, "integracion");
+    }
+
+    /// INV-RED-001: quien quedó fuera en la investigación tampoco se nombra ante el redactor.
+    #[test]
+    fn el_redactor_no_ve_el_nombre_de_quien_quedo_fuera() {
+        let c = Carpeta::nueva("retiro-redactor");
+        let (mut p, salidas) = seis_en_la_revision_sin_kimi(&c.0);
+        p.registrar_capturas(&salidas, &indeterminada).unwrap();
+        let prompt = p.armar_prompt_integrador().unwrap();
+        p.integrador_pegado(prompt);
+        let lotes = json_de("lecturas-de-una-ronda");
+        p.registrar_capturas(
+            &[lectura(registro::pruebas::campo(
+                &lotes,
+                "integradorCompleto",
+            ))],
+            &confirmada,
+        )
+        .unwrap();
+        let prompt = p.armar_prompt_verificador().unwrap();
+        p.verificador_pegado(prompt);
+        let verificaciones: Vec<Lectura> = lote(&lotes, "verificador")
+            .into_iter()
+            .map(|l| Lectura {
+                text: format!(
+                    "Como dijo Kimi y también Grok, coincide.\n{}",
+                    l.text.to_string_lossy()
+                )
+                .into(),
+                html: None,
+                ..l
+            })
+            .collect();
+        p.registrar_capturas(&verificaciones, &confirmada).unwrap();
+        let archivo = p.armar_redactor().unwrap().cuerpo_archivo;
+        let t = archivo.to_string_lossy();
+        let linea = t.lines().find(|l| l.contains("Como dijo"));
+        assert_eq!(linea, Some("Como dijo ▮▮▮ y también ▮▮▮, coincide."));
     }
 
     /// Lo que llegue tarde del panel de quien salió no se registra, mientras los demás se siguen capturando: el

@@ -1202,7 +1202,11 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                 property <int> escapes: Modal.escapes;
                 // Con opciones, Tab después de «Cancelar» vuelve a la primera; si volviera a «Cancelar», no se llegaría a ninguna.
                 property <int> vueltas;
-                changed escapes => { if (root.dialogo-opciones.length > 0) { self.vueltas += 1; } else { self.enfocar(); } }
+                // Hacia atrás (Mayús+Tab), antes de la primera viene «Cancelar».
+                property <bool> en-la-primera;
+                property <bool> en-cancelar: dialogo-cancelar-boton.enfocado;
+                changed en-cancelar => { if (self.en-cancelar) { self.en-la-primera = false; } }
+                changed escapes => { if (root.dialogo-opciones.length > 0 && !self.en-la-primera) { self.vueltas += 1; } else { self.enfocar(); } }
                 TouchArea { clicked => { root.cerrar-dialogo(); } }
                 Rectangle {
                     width: min(560px, parent.width - 32px);
@@ -1257,7 +1261,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                     changed pedido => { if (self.pedido > 0) { opcion.focus(); } }
                                     // La opción con el foco queda a la vista (WCAG 2.4.11).
                                     property <bool> enfocada: opcion.enfocado;
-                                    changed enfocada => { if (self.enfocada) { rollo.content-y = max(min(rollo.content-y, -fila.y), min(0px, rollo.visible-height - fila.y - fila.height)); } }
+                                    changed enfocada => { if (self.enfocada) { capa.en-la-primera = i == 0; rollo.content-y = max(min(rollo.content-y, -fila.y), min(0px, rollo.visible-height - fila.y - fila.height)); } }
                                     opcion := Boton { text: o; en-modal: true; clicked => { root.dialogo-campo = o; root.dialogo-aceptar(); } }
                                 }
                             }
