@@ -256,7 +256,7 @@ mod pruebas {
             ),
             (
                 PROMPT_REDACTOR,
-                "75e2480de5441c09e47267ceb98236fcb64438c1fd90c1062d74fbe610323d4f",
+                "69a8c74b6baf3bcc32211205f0155e92353b09a5f4fdd59789cb4b430a30b33e",
             ),
         ] {
             assert_eq!(sha256(fuente), esperado);

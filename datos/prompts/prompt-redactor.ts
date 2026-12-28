@@ -7,8 +7,8 @@
  * `{{PREGUNTA}}`, con `split/join` (nunca `replace`: la pregunta es texto de
  * usuario, no un patrón).
  *
- * El material va en un archivo adjunto, no en el prompt: medido en la ronda
- * real de Juan (c3801f42), las siete respuestas suman 206.198 caracteres.
+ * El material va en un archivo adjunto, no en el prompt: medido en una ronda
+ * real, las siete respuestas suman 206.198 caracteres.
  * `armarArchivoRedactor` arma ese texto en el orden que el prompt describe;
  * las marcas de integridad las intercala quien llama.
  */
