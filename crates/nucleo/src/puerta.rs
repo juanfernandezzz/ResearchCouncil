@@ -3774,16 +3774,8 @@ impl Puerta {
                     ),
                     (
                         "sha256Archivo",
-                        archivo.map_or(Value::Null, |c| {
-                            use sha2::{Digest, Sha256};
-                            Value::Text(
-                                Sha256::digest(c)
-                                    .iter()
-                                    .map(|b| format!("{b:02x}"))
-                                    .collect::<String>()
-                                    .into(),
-                            )
-                        }),
+                        archivo
+                            .map_or(Value::Null, |c| Value::Text(archivos::sha256_hex(c).into())),
                     ),
                     ("pegadoEn", Value::Text(self.ahora().into())),
                     ("adjuntos", lista_adjuntos),
@@ -5050,6 +5042,8 @@ pub fn no_cabe(specs: &str, id: &str, texto: &Text, revision_pares: bool) -> Opt
 }
 
 /// OPE-021: por cada investigador en quien, con {pregunta}, la revisión de pares no va a caber, cuánto acortarla.
+// shortcut: sin el párrafo que nombra los archivos de las respuestas (unos 540 caracteres), que aquí todavía no
+// existen; sumarlo si a una ronda real no le cabe por él.
 pub fn avisos_de_limite(specs: &str, investigadores: &[String], pregunta: &str) -> Vec<String> {
     let revision = revision_pares::prompt_con_archivo(
         &archivos::con_linea_de_formatos(pregunta).into(),
@@ -6300,14 +6294,10 @@ mod pruebas {
         let hechos = hechos_de(&c.0, &p);
         let ultimo = de_tipo(&hechos, "pegado").last().unwrap();
         assert_eq!(ultimo.entero("bytesArchivo"), Some(11));
-        let sha: String = {
-            use sha2::{Digest, Sha256};
-            Sha256::digest(pdf)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        };
-        assert_eq!(s(ultimo, "sha256Archivo"), Some(sha.as_str()));
+        assert_eq!(
+            s(ultimo, "sha256Archivo"),
+            Some(archivos::sha256_hex(pdf).as_str())
+        );
     }
 
     /// OPE-021: con 10.000 unidades UTF-16 pasa y con 10.001 no; un emoji ocupa dos, como en la página.

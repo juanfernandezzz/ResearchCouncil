@@ -395,15 +395,15 @@ fn pdf_bytes_en(markdown: &Text, titulo: &str, carpeta: Option<&Path>) -> Result
 
 // Sin pie, justificado, guiones ni ligaduras: en el PDF solo está el texto, y quien lo extrae lee cada letra suelta.
 const PREAMBULO_DE_TEXTO: &str = r##"#set page(paper: "us-letter", margin: 2cm)
-#set text(font: ("Libertinus Serif", "DejaVu Sans Mono"), size: 10pt, hyphenate: false, ligatures: false)
+#set text(font: ("DejaVu Sans Mono", "Libertinus Serif"), size: 8pt, hyphenate: false, ligatures: false)
 #set par(leading: 0.5em, spacing: 0.5em)
 "##;
 
-/// typst corta en los espacios, los guiones y las barras. Una palabra más larga que el renglón se corta aquí: lo que
-/// se sale de la hoja no se lee.
+/// typst corta en los espacios, y no siempre en los demás signos. Un tramo sin espacios más largo que el renglón se
+/// corta aquí: lo que se sale de la hoja no se lee.
 fn renglones(linea: &str, fuera: &mut String) {
-    // shortcut: 70 letras de ancho medio caben en el renglón; medir el ancho si aparece una que se salga.
-    const CABEN: usize = 70;
+    // En el renglón (612 - 2 × 56,7 pt) entran 103 letras de ancho fijo de 8 pt (4,82 pt cada una).
+    const CABEN: usize = 100;
     let (mut desde, mut seguidas) = (0, 0);
     for (i, c) in linea.char_indices() {
         if seguidas == CABEN {
@@ -411,17 +411,15 @@ fn renglones(linea: &str, fuera: &mut String) {
             fuera.push_str("#linebreak()");
             (desde, seguidas) = (i, 0);
         }
-        seguidas = if c.is_whitespace() || matches!(c, '-' | '/') {
-            0
-        } else {
-            seguidas + 1
-        };
+        seguidas = if c == ' ' { 0 } else { seguidas + 1 };
     }
     texto(&linea[desde..], fuera);
 }
 
 /// PART-075 (OPE-020): el mismo texto en PDF, tal cual, para una página que solo recibe PDF. Cada línea es un
 /// párrafo, así que una marca queda entera en la suya.
+// shortcut: una letra sin glifo en las fuentes incrustadas (emoji, chino, japonés, coreano) sale como un cuadro, y no
+// todo extractor la recupera; sumar una fuente si las respuestas de una ronda real las traen.
 pub fn pdf_de_texto(t: &Text) -> Result<Vec<u8>, String> {
     let t = t.to_string_lossy();
     let mut fuente = String::with_capacity(t.len() * 2);
@@ -620,6 +618,27 @@ mod pruebas {
             .filter(|l| l.contains("CC-MARCA") || l.contains("]]"))
             .collect();
         assert_eq!(en_su_linea, marcas);
+    }
+
+    // OPE-020: lo que se sale de la hoja no lo lee nadie, tampoco en una línea sin espacios, donde typst no siempre corta.
+    #[test]
+    fn una_linea_sin_espacios_no_se_sale_de_la_hoja() {
+        for tramo in [
+            "M",
+            "@",
+            "—",
+            "10/",
+            "1-",
+            "a.b/",
+            "palabra\u{a0}",
+            "%C3%A9",
+            "▮",
+            "É",
+        ] {
+            let linea = format!("{}FIN", tramo.repeat(120));
+            let leido = texto_de(pdf_de_texto(&Text::from(linea.as_str())).unwrap());
+            assert_eq!(leido.replace('\n', ""), linea);
+        }
     }
 
     // OPE-020: el nombre decide el formato, y el mismo cuerpo da siempre los mismos bytes: su sha256 va al registro.
