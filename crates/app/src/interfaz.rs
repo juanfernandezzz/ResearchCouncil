@@ -2691,7 +2691,7 @@ impl Interfaz {
             Ok(Err(motivo)) => return self.resultado(motivo, true),
             Err(e) => return self.resultado(&e, true),
         };
-        if r.ocupado.get() || self.ui.get_capa_abierta() {
+        if self.ui.get_capa_abierta() {
             return;
         }
         let botones: Vec<SharedString> = ids
@@ -4382,13 +4382,7 @@ impl Interfaz {
                 ronda::RETIRO_MENU.into(),
                 vista.sin_retiro.map(String::from),
                 Rc::new(|x: &Rc<Interfaz>| {
-                    let x = x.clone();
-                    let _ = slint::spawn_local(async move {
-                        let r = x.ronda.borrow().clone();
-                        if let Some(r) = r {
-                            x.dialogo_retirar(&r).await;
-                        }
-                    });
+                    x.en_accion(|x, r| async move { x.dialogo_retirar(&r).await })
                 }),
             ),
             (

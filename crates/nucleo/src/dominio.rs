@@ -15,9 +15,12 @@ fn de_ronda<'a: 'b, 'b>(
 }
 
 /// REG-012: la etapa de la ronda sale de los hechos. Cuenta investigadores DISTINTOS: un investigador
-/// recapturado no cuenta dos veces. RON-020: a quien salió de la ronda ya no se lo espera, si sigue en el {pool}:
-/// fuera de él, su lugar sería el de otro que todavía falta.
-pub fn etapa_de_ronda(hechos: &[Hecho], ronda_id: &Text, pool: &[String]) -> &'static str {
+/// recapturado no cuenta dos veces.
+pub fn etapa_de_ronda(
+    hechos: &[Hecho],
+    ronda_id: &Text,
+    total_investigadores: usize,
+) -> &'static str {
     if de_ronda(hechos, "salida-verificador", ronda_id)
         .next()
         .is_some()
@@ -32,15 +35,10 @@ pub fn etapa_de_ronda(hechos: &[Hecho], ronda_id: &Text, pool: &[String]) -> &'s
     }
     let mut investigadores: Vec<Option<&Text>> = de_ronda(hechos, "salida-investigador", ronda_id)
         .map(|h| h.texto("investigadorId"))
-        .chain(
-            de_ronda(hechos, "retiro", ronda_id)
-                .map(|h| h.texto("proveedorId"))
-                .filter(|r| pool.iter().any(|p| r.and_then(Text::as_str) == Some(p))),
-        )
         .collect();
     investigadores.sort();
     investigadores.dedup();
-    if investigadores.len() >= pool.len() {
+    if investigadores.len() >= total_investigadores {
         return "integracion";
     }
     if de_ronda(hechos, "sello", ronda_id).next().is_some() {

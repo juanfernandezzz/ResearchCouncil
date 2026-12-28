@@ -841,10 +841,8 @@ pub fn armar(input: &InformeFinalInput) -> Text {
     }
     // RON-020: son siete, menos quien salió de la ronda sin haber respondido.
     let respuestas = match input.condiciones.len() {
-        n if input.retiros.is_empty() || n == 7 => "siete".to_string(),
-        n => ["dos", "tres", "cuatro", "cinco", "seis"]
-            .get(n.wrapping_sub(2))
-            .map_or_else(|| n.to_string(), |p| p.to_string()),
+        n @ 2..=6 if !input.retiros.is_empty() => ["dos", "tres", "cuatro", "cinco", "seis"][n - 2],
+        _ => "siete",
     };
     partes.extend([
         "".into(),

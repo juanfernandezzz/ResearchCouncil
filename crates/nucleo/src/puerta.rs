@@ -1370,7 +1370,8 @@ impl Puerta {
                     etapa: dominio::etapa_de_ronda(
                         hechos,
                         ronda_id.as_ref().unwrap_or(&Text::default()),
-                        &self.pool,
+                        self.esperados(hechos, ronda_id.as_ref().unwrap_or(&Text::default()))
+                            .len(),
                     ),
                     carpeta_informe: informes
                         .iter()
@@ -3196,7 +3197,7 @@ impl Puerta {
     ) -> io::Result<(&'static str, String)> {
         self.profundidad += 1;
         let r = (|| -> io::Result<(&'static str, String)> {
-            let lecturas: Vec<Lectura> = lecturas_crudas
+            let mut lecturas: Vec<Lectura> = lecturas_crudas
             .iter()
             .map(|l| {
                 let largo = l.text.len_utf16();
@@ -3217,14 +3218,10 @@ impl Puerta {
             let etapa = self.etapa_vigente(hechos, &id);
             let sello: Vec<&Hecho> = hechos.iter().filter(|h| es_de(h, "sello", &id)).collect();
             // RON-020: lo que llegue tarde de quien salió de la ronda no se registra.
-            let fuera = retiros(hechos, &id);
-            let lecturas: Vec<Lectura> = lecturas
-                .into_iter()
-                .filter(|l| {
-                    !matches!(etapa, "investigacion" | "revision-pares")
-                        || !fuera.contains_key(l.id.as_str())
-                })
-                .collect();
+            if matches!(etapa, "investigacion" | "revision-pares") {
+                let fuera = retiros(hechos, &id);
+                lecturas.retain(|l| !fuera.contains_key(l.id.as_str()));
+            }
             let pool = self.pool_de_la_ronda()?;
             let pool = strs(&pool);
             let roles = self.roles.clone();
@@ -3365,7 +3362,8 @@ impl Puerta {
     /// PART-059 (AC2): la redacción espera a que estén capturados todos los verificadores de la ronda.
     /// Una ronda con la respuesta del redactor ya registrada queda en la redacción, aunque cambien los roles.
     fn etapa_vigente(&self, hechos: &[Hecho], ronda_id: &Text) -> &'static str {
-        let etapa = dominio::etapa_de_ronda(hechos, ronda_id, &self.pool);
+        let etapa =
+            dominio::etapa_de_ronda(hechos, ronda_id, self.esperados(hechos, ronda_id).len());
         if etapa != "redaccion"
             || hechos
                 .iter()
@@ -3865,6 +3863,15 @@ impl Puerta {
         Ok(pool)
     }
 
+    /// RON-020: a quiénes se espera: el consejo menos quien salió de la ronda.
+    fn esperados(&self, hechos: &[Hecho], ronda_id: &Text) -> Vec<&String> {
+        let fuera = retiros(hechos, ronda_id);
+        self.pool
+            .iter()
+            .filter(|p| !fuera.contains_key(p.as_str()))
+            .collect()
+    }
+
     /// RON-020: a quién se puede dejar de esperar (los que faltan capturar) o, si a nadie, por qué.
     pub fn retirables(&mut self) -> io::Result<Result<Vec<String>, &'static str>> {
         let Some(ronda_id) = self.ronda_actual.clone() else {
@@ -3883,15 +3890,15 @@ impl Puerta {
                 .collect(),
             _ => return Ok(Err(ronda::RETIRO_NADIE_FALTA)),
         };
-        let fuera = retiros(hechos, &id);
-        let quedan = || self.pool.iter().filter(|p| !fuera.contains_key(p.as_str()));
-        let faltan: Vec<String> = quedan()
+        let quedan = self.esperados(hechos, &id);
+        let faltan: Vec<String> = quedan
+            .iter()
             .filter(|p| !listos.contains(p.as_str()))
-            .cloned()
+            .map(|p| p.to_string())
             .collect();
         Ok(if faltan.is_empty() {
             Err(ronda::RETIRO_NADIE_FALTA)
-        } else if quedan().count() <= 2 {
+        } else if quedan.len() <= 2 {
             Err(ronda::RETIRO_QUEDAN_DOS)
         } else {
             Ok(faltan)
@@ -4137,9 +4144,7 @@ impl Puerta {
         let leido = self.leer_registro()?;
         let hechos = &leido.hechos;
         let id = Text::from(ronda_id.as_str());
-        // RON-020: a quien salió de la ronda ya no se lo espera.
-        let fuera = retiros(hechos, &id);
-        let esperados = || self.pool.iter().filter(|p| !fuera.contains_key(p.as_str()));
+        let esperados = self.esperados(hechos, &id);
         let de = |tipo: &'static str, campo: &'static str| {
             hechos
                 .iter()
@@ -4153,7 +4158,7 @@ impl Puerta {
                     let ronda = hechos.iter().find(|h| {
                         h.tipo() == "ronda" && h.texto("id") == Some(&Text::from(ronda_id.as_str()))
                     });
-                    if !esperados().all(|p| capturados.contains(p.as_str())) {
+                    if !esperados.iter().all(|p| capturados.contains(p.as_str())) {
                         paso("investigacion", "capturar", "Capturar todos")
                     } else if ronda
                         .is_none_or(|r| dominio::pregunta_efectiva_de_ronda(hechos, r).is_none())
@@ -4174,9 +4179,9 @@ impl Puerta {
                 "revision-pares" => {
                     let con_salida: HashSet<&str> =
                         de("salida-investigador", "investigadorId").collect();
-                    let falta_pegar = esperados().any(|op| {
+                    let falta_pegar = esperados.iter().any(|op| {
                         !con_salida.contains(op.as_str())
-                            && !self.prompt_investigador.contains_key(op)
+                            && !self.prompt_investigador.contains_key(*op)
                     });
                     if falta_pegar {
                         paso(

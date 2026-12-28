@@ -297,6 +297,7 @@ pub fn orden_de_los_p<'a>(pool: &[&'a str], semilla: &Text) -> Vec<&'a str> {
 }
 
 /// P1..Pn en el orden dado (el del pool, o el de orden_de_los_p); un id repetido se queda con su última posición.
+#[cfg(test)]
 pub fn codigos_estables(ids: &[&str]) -> HashMap<String, String> {
     ids.iter()
         .enumerate()
