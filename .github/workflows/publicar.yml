@@ -1,6 +1,6 @@
 # ARR-009: en cada push a main compila el release, prueba el binario publicable, arma el instalador con Inno Setup y lo
-# deja como artefacto de la corrida, con version.txt y su sha256. No publica nada: el repo de descargas es otro, y
-# scripts/publicar.ps1 lo sube con el gh de quien lo corre, así ningún token queda guardado aquí.
+# deja como artefacto de la corrida, con version.txt y su sha256. No publica nada: lo publica scripts/publicar.ps1, así
+# un merge a main no le llega solo a nadie como actualización (ADR-0014).
 # La versión es 0.3.<run_number>: la app compara contra ese número (una compilación local lleva 0.1.0 y nunca ofrece nada).
 name: publicar
 

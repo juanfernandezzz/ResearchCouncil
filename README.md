@@ -34,7 +34,7 @@ La ronda compara respuestas, y eso solo tiene sentido si los investigadores trab
 
 ## Instalación
 
-Por ahora, solo Windows. Descarga ResearchCouncil-instalador.exe de la [última versión](https://github.com/juanfernandezzz/ResearchCouncil-releases/releases/latest) y ejecútalo. Para actualizar: Ayuda → «Acerca de ResearchCouncil» → «Buscar actualizaciones».
+Por ahora, solo Windows. Descarga ResearchCouncil-instalador.exe de la [última versión](https://github.com/juanfernandezzz/ResearchCouncil/releases/latest) y ejecútalo. Para actualizar: Ayuda → «Acerca de ResearchCouncil» → «Buscar actualizaciones».
 
 ## Hecho con ChatCOG
 

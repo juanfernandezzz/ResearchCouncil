@@ -237,15 +237,16 @@ mod pruebas {
         assert!(!s.contains("[InstallDelete]") && !s.contains("DelTree"));
     }
 
-    // La app busca en el repo de descargas: el de la app puede ser privado.
+    // ADR-0014: la app busca su versión nueva donde publicar.ps1 la deja, que es este repo.
     #[test]
-    fn la_actualizacion_sale_del_repo_de_descargas() {
+    fn la_actualizacion_sale_de_este_repo() {
         let publicar = leer("scripts/publicar.ps1");
         assert_eq!(
             nucleo::actualizacion::RELEASE,
-            "https://github.com/juanfernandezzz/ResearchCouncil-releases/releases/latest/download/"
+            "https://github.com/juanfernandezzz/ResearchCouncil/releases/latest/download/"
         );
-        assert!(publicar.contains("'juanfernandezzz/ResearchCouncil-releases'"));
+        assert!(publicar.contains("$app = 'juanfernandezzz/ResearchCouncil'\n"));
+        assert!(publicar.contains("https://github.com/$app/releases/latest/download/version.txt"));
         for archivo in [
             nucleo::actualizacion::ARCHIVO_VERSION,
             nucleo::actualizacion::ARCHIVO_INSTALADOR,

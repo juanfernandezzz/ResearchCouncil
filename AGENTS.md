@@ -55,7 +55,7 @@ Mandan `superpowers:verification-before-completion` y `mattpocock-skills:diagnos
 
 - main cambia solo por PR. `git add` por ruta; commits que explican por qué. Nunca force push. El merge lo haces tú con gh, con el CI en verde.
 - Después de cada push vale «CI y verificación» de CLAUDE.md.
-- Un push a main deja el instalador como artefacto de `publicar`, sin publicarlo. Publicar es correr `scripts/publicar.ps1`, solo cuando el lote lo pide: lo que publica le llega a Juan como actualización.
+- Un push a main deja el instalador como artefacto de `publicar`, sin publicarlo. Publicar es correr `scripts/publicar.ps1`, solo cuando el lote lo pide: lo que publica le llega a Juan como actualización. La app se actualiza desde los Releases de este repo, así que el repo queda público (ADR-0014).
 - handoff.md va dentro del PR; lo que pase después del merge va solo en el informe, sin commit a main.
 - Hooks: si GateGuard pide datos, los das y sigues. Si un hook de scripts/hooks/ te devuelve una falla del CI, la arreglas y vuelves a subir. Si otro hook bloquea (git-guardrails u otro), paras y reportas.
 - Relevo con el chat: al cerrar un lote escribes handoff.md, lo pones al final del informe y dejas el informe en el portapapeles.

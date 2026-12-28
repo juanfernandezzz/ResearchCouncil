@@ -1,5 +1,5 @@
 # ADR-0013 · El motor y las descargas, en sus propios repos
-Fecha: 2026-12-23 · Estado: aceptada · Decide: Juan; el cómo, Claude
+Fecha: 2026-12-23 · Estado: aceptada; los puntos 4 y 5 los sustituye ADR-0014 · Decide: Juan; el cómo, Claude
 ## Contexto
 ChatCOG es la base de más de una app, así que vive en su repo, con sus versiones. Además, Juan quiere que el repo de la app pueda ser privado, y la app busca sus actualizaciones sin iniciar sesión.
 ## Decisión

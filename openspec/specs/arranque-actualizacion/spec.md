@@ -56,7 +56,7 @@ Propósito: abrir la app en la carpeta de datos correcta, guiar el primer arranq
 - Plataforma: ambas
 
 ### ARR-008 · Buscar versión nueva al abrir
-- Qué hace: al abrir, pide `version.txt` del último Release del repo de descargas (ADR-0013) con techo de 15 s; sin red o sin Release no muestra nada; solo ofrece si la publicada es mayor y la local no es una compilación local (0.1.0).
+- Qué hace: al abrir, pide `version.txt` del último Release de este repo (ADR-0014) con techo de 15 s; sin red o sin Release no muestra nada; solo ofrece si la publicada es mayor y la local no es una compilación local (0.1.0).
 - Condición y resultado observable: aviso «Hay una versión nueva ({v}); tienes la {actual}. Lo capturado queda guardado; antes de actualizar, captura lo que un panel siga generando.» con el botón «Actualizar» (PART-027, E5: el texto anterior prometía que las rondas se conservaban y no decía qué se pierde).
 - Fuente: unity/Assets/Interfaz/Actualizador.cs:20 ; unity/Assets/Interfaz/Actualizador.cs:38-55 ; motor/Runtime/Actualizacion.cs:5-13
 - Prueba: vector — motor/Tests/ActualizacionPruebas.cs:15 (SoloEsNuevaUnaVersionPublicadaMayor)

@@ -2,9 +2,9 @@
 //! y Actualizador.cs de la Unity). El CI numera cada compilación como 0.3.N (N = número de corrida) y ese
 //! número va en version.txt del Release; una compilación local lleva 0.1.0 y nunca ofrece nada.
 
-/// El último Release del repo de descargas, que es público aunque este no lo sea.
+/// El último Release de este repo, que por eso queda público (ADR-0014).
 pub const RELEASE: &str =
-    "https://github.com/juanfernandezzz/ResearchCouncil-releases/releases/latest/download/";
+    "https://github.com/juanfernandezzz/ResearchCouncil/releases/latest/download/";
 pub const ARCHIVO_VERSION: &str = "version.txt";
 pub const ARCHIVO_INSTALADOR: &str = "ResearchCouncil-instalador.exe";
 
