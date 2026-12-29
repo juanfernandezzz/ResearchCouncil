@@ -70,7 +70,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         // Los botones del menú, el diálogo y el cajón; los demás quedan inertes con un modal abierto.
         in property <bool> en-modal;
         property <bool> inerte: Modal.abierto && !root.en-modal;
-        property <bool> enfocado: b.has-focus;
+        out property <bool> enfocado: b.has-focus;
         changed enfocado => { if (self.enfocado && self.inerte) { Modal.escapes += 1; } }
         callback clicked;
         min-height: 48px;
@@ -497,6 +497,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <bool> dialogo-guarda-al-cerrar;
         callback dialogo-casilla-cambio(int, bool);
         in-out property <bool> dialogo-casilla;
+        // RON-020: un botón por opción en vez del de aceptar; elegir una es aceptar con su texto en el campo.
+        in property <[string]> dialogo-opciones;
         in property <string> dialogo-aceptar-texto;
         callback dialogo-aceptar();
         callback dialogo-cancelar();
@@ -1188,7 +1190,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
             }
 
             // IFZ-024: el diálogo de la ronda. «Cancelar» o tocar el fondo lo cierran sin hacer nada.
-            if root.capa-abierta : Rectangle {
+            if root.capa-abierta : capa := Rectangle {
                 background: #00000080;
                 // Como AbrirDialogo: el foco va al campo si lo hay; si no, al botón de aceptar (ESC-015: a «No»).
                 function enfocar() {
@@ -1198,7 +1200,13 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                 }
                 init => { self.enfocar(); }
                 property <int> escapes: Modal.escapes;
-                changed escapes => { self.enfocar(); }
+                // Con opciones, Tab después de «Cancelar» vuelve a la primera; si volviera a «Cancelar», no se llegaría a ninguna.
+                property <int> vueltas;
+                // Hacia atrás (Mayús+Tab), antes de la primera viene «Cancelar».
+                property <bool> en-la-primera;
+                property <bool> en-cancelar: dialogo-cancelar-boton.enfocado;
+                changed en-cancelar => { if (self.en-cancelar) { self.en-la-primera = false; } }
+                changed escapes => { if (root.dialogo-opciones.length > 0 && !self.en-la-primera) { self.vueltas += 1; } else { self.enfocar(); } }
                 TouchArea { clicked => { root.cerrar-dialogo(); } }
                 Rectangle {
                     width: min(560px, parent.width - 32px);
@@ -1240,10 +1248,33 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                             checked: c.marcada;
                             cambio(v) => { root.dialogo-casilla-cambio(i, v); }
                         }
+                        if root.dialogo-opciones.length > 0 : rollo := ScrollView {
+                            min-height: 52px;
+                            preferred-height: opciones.preferred-height;
+                            vertical-stretch: 1;
+                            opciones := VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                for o[i] in root.dialogo-opciones : fila := HorizontalLayout {
+                                    alignment: start;
+                                    property <int> pedido: i == 0 ? capa.vueltas : 0;
+                                    changed pedido => { if (self.pedido > 0) { opcion.focus(); } }
+                                    // La opción con el foco queda a la vista (WCAG 2.4.11).
+                                    property <bool> enfocada: opcion.enfocado;
+                                    changed enfocada => { if (self.enfocada) { capa.en-la-primera = i == 0; rollo.content-y = max(min(rollo.content-y, -fila.y), min(0px, rollo.visible-height - fila.y - fila.height)); } }
+                                    opcion := Boton { text: o; en-modal: true; clicked => { root.dialogo-campo = o; root.dialogo-aceptar(); } }
+                                }
+                            }
+                        }
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: root.dialogo-aceptar-texto != "" ? 8px : 0px;
                             alignment: start;
-                            dialogo-aceptar-boton := Boton { text: root.dialogo-aceptar-texto; primario: true; en-modal: true; clicked => { root.dialogo-aceptar(); } }
+                            Rectangle {
+                                visible: root.dialogo-aceptar-texto != "";
+                                width: root.dialogo-aceptar-texto != "" ? max(dialogo-aceptar-boton.min-width, dialogo-aceptar-boton.preferred-width) : 0px;
+                                min-height: 48px;
+                                dialogo-aceptar-boton := Boton { width: parent.width; height: parent.height; text: root.dialogo-aceptar-texto; primario: true; en-modal: true; clicked => { root.dialogo-aceptar(); } }
+                            }
                             dialogo-cancelar-boton := Boton { text: root.dialogo-cancelar-texto; visible: !root.dialogo-guarda-al-cerrar; en-modal: true; clicked => { root.dialogo-cancelar(); } }
                         }
                       }

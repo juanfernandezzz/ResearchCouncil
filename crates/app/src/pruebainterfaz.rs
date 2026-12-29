@@ -181,7 +181,7 @@ async fn comprobar_los_elegir(a: &mut Anotador, i: &Rc<Interfaz>) {
     for _ in 0..6 {
         tecla(ui, Key::Tab).await;
     }
-    // PART-055: el investigador 7 por defecto (MiniMax) es la última opción: ahí la flecha es hacia arriba.
+    // PART-055: el investigador 7 por defecto (Consensus) es la última opción: ahí la flecha es hacia arriba.
     tecla(ui, Key::UpArrow).await;
     tecla(ui, Key::Tab).await;
     tecla(ui, Key::DownArrow).await;
@@ -399,7 +399,7 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     let c: Vec<&str> = i.conocidos.iter().map(String::as_str).collect();
     let leidos = ronda::leer_seleccion(contenido.as_deref(), &c);
     let roles = ronda::leer_roles(contenido.as_deref(), &c);
-    let investigadores = ronda::leer_investigadores(contenido.as_deref(), &c, &roles);
+    let investigadores = ronda::leer_investigadores(contenido.as_deref(), &c, &c, &roles);
     let cargados = ronda::consejo(&c, &INVESTIGADORES_ESPERADOS, &roles);
     let mensaje = ui.get_mensaje();
     a.anotar(

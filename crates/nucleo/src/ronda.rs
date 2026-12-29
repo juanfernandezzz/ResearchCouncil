@@ -83,6 +83,20 @@ pub const DIALOGO_ABANDONAR_TEXTO: &str = "La ronda queda en el registro tal com
 pub const DIALOGO_ABANDONAR_BOTON: &str = "Abandonar la ronda";
 pub const ABANDONADA: &str = "Ronda abandonada. Escribe la pregunta nueva.";
 
+// RON-020 (PART-076): seguir la ronda sin un investigador que falta capturar.
+pub const RETIRO_MENU: &str = "Seguir sin un investigador…";
+pub const RETIRO_SIN_RONDA: &str = "No hay una ronda abierta.";
+pub const RETIRO_NADIE_FALTA: &str = "Solo mientras falta capturar a un investigador, en la investigación o en la revisión de pares.";
+pub const RETIRO_QUEDAN_DOS: &str = "Una ronda necesita al menos dos investigadores.";
+pub const DIALOGO_RETIRO_TITULO: &str = "Seguir sin un investigador";
+pub const DIALOGO_RETIRO_TEXTO: &str = "Elige a quién no esperar en esta ronda. Si ya respondió la pregunta, los demás igual revisan su respuesta; si no, queda fuera. No se puede deshacer en esta ronda, y el informe lo dice.";
+pub fn retiro_boton(id: &str) -> String {
+    format!("Seguir sin {}", chatcog::specs::provider_name(id))
+}
+pub fn retiro_hecho(id: &str) -> String {
+    format!("La ronda sigue sin {}.", chatcog::specs::provider_name(id))
+}
+
 /// Quién integra, verifica (D62: dos; PART-056: más un tercero opcional) y redacta.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolesElegidos {
@@ -262,7 +276,13 @@ pub const MIN_INVESTIGADORES: usize = 2;
 
 /// RON-002: los siete investigadores por defecto, en su orden.
 pub const INVESTIGADORES_POR_DEFECTO: [&str; MAX_INVESTIGADORES] = [
-    "chatgpt", "gemini", "claude", "grok", "mistral", "muse", "minimax",
+    "chatgpt",
+    "gemini",
+    "claude",
+    "grok",
+    "mistral",
+    "muse",
+    "consensus",
 ];
 
 pub fn error_dos_lugares(id: &str) -> String {
@@ -302,22 +322,36 @@ pub fn investigadores_por_defecto(conocidos: &[&str], roles: &RolesElegidos) -> 
 }
 
 /// RON-005: "investigadores" en su orden. Un archivo sin esa lista (anterior a PART-044) da los proveedores
-/// marcados, sin los operadores. Con menos de dos, o sin archivo legible, los de defecto.
+/// marcados, sin los operadores. Con menos de dos, o sin archivo legible, los de defecto. RON-018 (PART-075): el lugar
+/// de uno que ya no está entre los que `existen` lo toma el primero de los de defecto que no esté en uso.
 pub fn leer_investigadores(
     contenido: Option<&str>,
     conocidos: &[&str],
+    existen: &[&str],
     roles: &RolesElegidos,
 ) -> Vec<String> {
     let guardados = match contenido.and_then(json::parse) {
         Some(Value::Object(o)) => match campo(&o, "investigadores") {
-            Some(Value::List(l)) => Some(depurar(
-                l.iter().filter_map(|v| match v {
-                    Value::Text(t) => t.as_str(),
-                    _ => None,
-                }),
-                conocidos,
-                roles,
-            )),
+            Some(Value::List(l)) => {
+                let ids: Vec<&str> = l
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Text(t) => t.as_str(),
+                        _ => None,
+                    })
+                    .collect();
+                let mut libres = INVESTIGADORES_POR_DEFECTO.into_iter().filter(|d| {
+                    conocidos.contains(d) && !ids.contains(d) && !operadores(roles).contains(d)
+                });
+                let con_reemplazo = ids.iter().filter_map(|&id| {
+                    if existen.contains(&id) {
+                        Some(id)
+                    } else {
+                        libres.next()
+                    }
+                });
+                Some(depurar(con_reemplazo, conocidos, roles))
+            }
             _ => None,
         },
         _ => None,
@@ -570,6 +604,7 @@ pub fn icono_y_palabra(estado: &str) -> (&'static str, &'static str) {
         "pegado" => ("pegado", "Pegado"),
         "capturado" => ("capturado", "Capturado"),
         "con-problema" => ("problema", "Con problema"),
+        "fuera" => ("", "Fuera de la ronda"),
         _ => ("", ""),
     }
 }
@@ -768,7 +803,7 @@ mod pruebas {
             INVESTIGADORES_POR_DEFECTO
         );
         assert_eq!(
-            leer_investigadores(None, &c, &d),
+            leer_investigadores(None, &c, &c, &d),
             INVESTIGADORES_POR_DEFECTO
         );
         assert_eq!(validar_consejo(&INVESTIGADORES_POR_DEFECTO, &d), None);
@@ -778,7 +813,7 @@ mod pruebas {
     fn ronda_el_formato_viejo_migra_a_investigadores() {
         let ids = crate::datos::ids_de_la_ronda(&crate::datos::SPECS_JSON);
         let c: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let leer = |s: &str| leer_investigadores(Some(s), &c, &leer_roles(Some(s), &c));
+        let leer = |s: &str| leer_investigadores(Some(s), &c, &c, &leer_roles(Some(s), &c));
         // Los marcados, en el orden de la lista, sin los operadores y hasta siete. PART-056: sin «verificador3», el
         // archivo viejo toma a Perplexity de tercer verificador.
         assert_eq!(
@@ -792,16 +827,41 @@ mod pruebas {
             leer(
                 r#"{"proveedores":["claude","qwen","deepseek","gemini"],"integrador":"claude","verificador1":"qwen","verificador2":"deepseek","redactor":"claude"}"#
             ),
-            ["chatgpt", "gemini", "grok", "mistral", "muse", "minimax"]
+            ["chatgpt", "gemini", "grok", "mistral", "muse", "consensus"]
         );
-        // El formato nuevo conserva el orden elegido y descarta operadores, repetidos y desconocidos.
+        // El formato nuevo conserva el orden elegido y descarta operadores y repetidos; el lugar de uno que ya no existe
+        // lo toma el primero de los de defecto que no esté en uso (PART-075).
         assert_eq!(
             leer(
                 r#"{"investigadores":["muse","claude","nadie","claude","kimi","chatgpt"],"integrador":"kimi"}"#
             ),
-            ["muse", "claude", "chatgpt"]
+            ["muse", "claude", "gemini", "chatgpt"]
         );
         assert_eq!(leer("no es json"), INVESTIGADORES_POR_DEFECTO);
+    }
+
+    // PART-075 (AC2, RON-018): la selección de una versión anterior, con un séptimo que ya no existe.
+    #[test]
+    fn ronda_el_lugar_de_un_investigador_que_ya_no_existe_lo_toma_el_primero_libre() {
+        let ids = crate::datos::ids_de_la_ronda(&crate::datos::SPECS_JSON);
+        let c: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let leer = |s: &str| leer_investigadores(Some(s), &c, &c, &leer_roles(Some(s), &c));
+        assert_eq!(
+            leer(
+                r#"{"investigadores":["chatgpt","gemini","claude","grok","mistral","muse","ya-no-existe"]}"#
+            ),
+            INVESTIGADORES_POR_DEFECTO
+        );
+        // El primero libre, no siempre el séptimo; y dos que ya no existen no toman el mismo.
+        assert_eq!(
+            leer(r#"{"investigadores":["ya-no-existe","chatgpt","tampoco"]}"#),
+            ["gemini", "chatgpt", "claude"]
+        );
+        // Uno de defecto que en este consejo opera no está libre.
+        assert_eq!(
+            leer(r#"{"investigadores":["ya-no-existe","chatgpt"],"integrador":"gemini"}"#),
+            ["claude", "chatgpt"]
+        );
     }
 
     #[test]
@@ -822,7 +882,7 @@ mod pruebas {
         let s = escrito.unwrap_or_default();
         assert_eq!(leer_roles(Some(&s), &CONOCIDOS), roles);
         assert_eq!(
-            leer_investigadores(Some(&s), &CONOCIDOS, &roles),
+            leer_investigadores(Some(&s), &CONOCIDOS, &CONOCIDOS, &roles),
             ["kimi", "claude"]
         );
         assert_eq!(
@@ -957,7 +1017,7 @@ mod pruebas {
         let roles = leer_roles(Some(guardado), &operan);
         assert_eq!(roles, defecto);
         assert_eq!(
-            leer_investigadores(Some(guardado), &investigan, &roles),
+            leer_investigadores(Some(guardado), &investigan, &conocidos, &roles),
             ["chatgpt", "gemini"]
         );
     }

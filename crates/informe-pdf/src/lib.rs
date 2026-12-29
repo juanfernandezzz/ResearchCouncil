@@ -309,6 +309,13 @@ fn compilar(
         ")
 ",
     );
+    componer(fuente, imagenes)
+}
+
+fn componer(
+    fuente: String,
+    imagenes: HashMap<String, Bytes>,
+) -> Result<typst_layout::PagedDocument, String> {
     let id = RootedPath::new(
         VirtualRoot::Project,
         VirtualPath::new("informe.typ").map_err(|e| e.to_string())?,
@@ -386,6 +393,61 @@ fn pdf_bytes_en(markdown: &Text, titulo: &str, carpeta: Option<&Path>) -> Result
     })
 }
 
+// Sin pie, justificado, guiones ni ligaduras: en el PDF solo está el texto, y quien lo extrae lee cada letra suelta.
+const PREAMBULO_DE_TEXTO: &str = r##"#set page(paper: "us-letter", margin: 2cm)
+#set text(font: ("DejaVu Sans Mono", "Libertinus Serif"), size: 8pt, hyphenate: false, ligatures: false)
+#set par(leading: 0.5em, spacing: 0.5em)
+"##;
+
+/// typst corta en los espacios, y no siempre en los demás signos. Un tramo sin espacios más largo que el renglón se
+/// corta aquí: lo que se sale de la hoja no se lee.
+fn renglones(linea: &str, fuera: &mut String) {
+    // En el renglón (612 - 2 × 56,7 pt) entran 103 letras de ancho fijo de 8 pt (4,82 pt cada una).
+    const CABEN: usize = 100;
+    let (mut desde, mut seguidas) = (0, 0);
+    for (i, c) in linea.char_indices() {
+        if seguidas == CABEN {
+            texto(&linea[desde..i], fuera);
+            fuera.push_str("#linebreak()");
+            (desde, seguidas) = (i, 0);
+        }
+        seguidas = if c == ' ' { 0 } else { seguidas + 1 };
+    }
+    texto(&linea[desde..], fuera);
+}
+
+/// PART-075 (OPE-020): el mismo texto en PDF, tal cual, para una página que solo recibe PDF. Cada línea es un
+/// párrafo, así que una marca queda entera en la suya.
+// shortcut: una letra sin glifo en las fuentes incrustadas (emoji, chino, japonés, coreano) sale como un cuadro, y no
+// todo extractor la recupera; sumar una fuente si las respuestas de una ronda real las traen.
+pub fn pdf_de_texto(t: &Text) -> Result<Vec<u8>, String> {
+    let t = t.to_string_lossy();
+    let mut fuente = String::with_capacity(t.len() * 2);
+    fuente.push_str(PREAMBULO_DE_TEXTO);
+    for linea in t.lines() {
+        if linea.is_empty() {
+            fuente.push_str("#v(0.5em)");
+        } else {
+            // Un PDF no tiene tabuladores: sin espacios, las palabras que separan quedarían pegadas.
+            renglones(&linea.replace('\t', "    "), &mut fuente);
+        }
+        fuente.push_str("\n\n");
+    }
+    protegido(|| {
+        let documento = componer(fuente, HashMap::new())?;
+        typst_pdf::pdf(&documento, &typst_pdf::PdfOptions::default()).map_err(|e| mensajes(&e))
+    })
+}
+
+/// OPE-020: los bytes del archivo que se adjunta: un PDF si su nombre termina en .pdf; si no, el texto tal cual.
+pub fn bytes_del_adjunto(ruta: &Path, cuerpo: &Text) -> Result<Vec<u8>, String> {
+    if ruta.extension().is_some_and(|e| e == "pdf") {
+        pdf_de_texto(cuerpo)
+    } else {
+        Ok(cuerpo.to_string_lossy().into_owned().into_bytes())
+    }
+}
+
 /// El puerto PDF del núcleo con typst. Un PDF que ya existe no se pisa: es un dato de investigación.
 pub struct PdfTypst;
 
@@ -413,6 +475,181 @@ mod pruebas {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// El texto de un PDF, glifo por glifo, con un salto donde cambia el renglón o la página.
+    fn texto_de(pdf: Vec<u8>) -> String {
+        use hayro_interpret::hayro_cmap::BfString;
+        use hayro_interpret::{
+            BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
+            InterpreterSettings, Paint, PathDrawMode, SoftMask, font::Glyph, interpret_page,
+        };
+        use kurbo::{Affine, BezPath, Rect};
+        #[derive(Default)]
+        struct Lector {
+            texto: String,
+            renglon: Option<i64>,
+        }
+        impl<'a> Device<'a> for Lector {
+            fn set_soft_mask(&mut self, _: Option<SoftMask<'a>>) {}
+            fn set_blend_mode(&mut self, _: BlendMode) {}
+            fn draw_path(&mut self, _: &BezPath, _: Affine, _: &Paint<'a>, _: &PathDrawMode) {}
+            fn push_clip_path(&mut self, _: &ClipPath) {}
+            fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+            fn draw_glyph(
+                &mut self,
+                g: &Glyph<'a>,
+                t: Affine,
+                de_glifo: Affine,
+                _: &Paint<'a>,
+                _: &GlyphDrawMode,
+            ) {
+                let [.., x, y] = (t * de_glifo).as_coeffs();
+                // Lo que cae fuera de la hoja no lo lee nadie.
+                if !(0.0..612.0).contains(&x) {
+                    return;
+                }
+                let y = (y * 10.0).round() as i64;
+                if self.renglon.replace(y).is_some_and(|antes| antes != y) {
+                    self.texto.push('\n');
+                }
+                match g.as_unicode() {
+                    Some(BfString::Char(c)) => self.texto.push(c),
+                    Some(BfString::String(s)) => self.texto.push_str(&s),
+                    None => self.texto.push(char::REPLACEMENT_CHARACTER),
+                }
+            }
+            fn draw_image(&mut self, _: Image<'a, '_>, _: Affine) {}
+            fn pop_clip_path(&mut self) {}
+            fn pop_transparency_group(&mut self) {}
+        }
+        let pdf = hayro_interpret::hayro_syntax::Pdf::new(pdf).unwrap();
+        let cache = InterpreterCache::new();
+        let mut lector = Lector::default();
+        for pagina in pdf.pages().iter() {
+            let mut contexto = Context::new(
+                Affine::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+                &cache,
+                pdf.xref(),
+                InterpreterSettings::default(),
+            );
+            interpret_page(pagina, &mut contexto, &mut lector);
+            lector.renglon = Some(i64::MIN);
+        }
+        lector.texto
+    }
+
+    // RON-020 (PART-076, AC6): las líneas del informe que dicen quién quedó fuera también se leen en el PDF.
+    #[test]
+    fn el_pdf_dice_quien_quedo_fuera_de_la_ronda() {
+        let lineas = [
+            "Consensus (P7) quedó fuera en la revisión de pares por decisión de quien dirigió la ronda (28 de diciembre de 2026, 09:00): los demás revisaron su respuesta, pero él no revisó la de nadie.",
+            "Kimi quedó fuera en la investigación por decisión de quien dirigió la ronda (28 de diciembre de 2026, 09:05): no hay respuesta suya.",
+        ];
+        let md = format!(
+            "## Condiciones de la ronda\n\n| Investigador | Modelo |\n|---|---|\n| Consensus | x |\n\n{}\n\n## Lo que este informe no dice\n",
+            lineas.join("\n\n")
+        );
+        let leido = texto_de(pdf_bytes(&Text::from(md), "Informe").unwrap());
+        let seguido = leido.split_whitespace().collect::<Vec<_>>().join(" ");
+        for l in lineas {
+            assert!(seguido.contains(l), "falta «{l}» en:\n{leido}");
+        }
+    }
+
+    /// El archivo de una revisión de pares de unos 110.000 caracteres, con sus marcas y con lo que Markdown y typst
+    /// interpretarían.
+    fn cuerpo_de_una_revision() -> (Text, Vec<String>) {
+        const TROZO: &str = "=== P1 ===\n\n# Título con #let x = 1 y #image(\"/x\")\n\n\
+            * Un punto con *énfasis*, _bajo_, $x^2$ y 5 $ de costo\n    - sangrado, `código` y \\ barra \\\\ doble\n\n\
+            Según ▮▮▮ (2020), <b>p < 0,05</b> & n > 30 @autor <etiqueta> [1]: \"cita\" 'simple' ~ -- --- ... fi ffi\n\
+            | Autor | Año |\n|---|---|\n| Peña & Łukasz | 2021 |\n```\n#include \"/x\"\n```\n// comentario /* y otro */\n\
+            https://doi.org/10.1000/un-identificador-muy-largo/que-no-cabe-en-un-solo-renglon-del-pdf/porque-pasa-de-los-ciento-veinte-caracteres?y=1&z=2#sec\n\
+            Los adultos sanos que tomaron melatonina adelantaron el inicio del sueño según los tres estudios citados, con una diferencia media de siete minutos ✓ y una calidad baja ✗ → α β ≤ ≥.\n\
+            Autor\tAño\tn\nLARGO\n";
+        // Una palabra que no cabe en un renglón, como un base64.
+        let trozo = TROZO.replace("LARGO", &"MIIBIjANBgkqhkiG9w0BAQEF".repeat(12));
+        let cuerpo = trozo.repeat(110_000usize.div_ceil(trozo.chars().count()));
+        let (con_marcas, mut marcas) = nucleo::revision_pares::insertar_marcas_intercaladas(
+            &Text::from(cuerpo),
+            "0a1b2c3d-1111-4222-8333-444455556666",
+            nucleo::revision_pares::INTERVALO_MARCA,
+        );
+        let fin = "[[CC-MARCA-FIN-0a1b2c3d-1111-4222-8333-444455556666]]";
+        marcas.push(fin.into());
+        let t = format!("{}\n{fin}\n", con_marcas.to_string_lossy());
+        (Text::from(t), marcas)
+    }
+
+    // PART-075 (AC4, OPE-020): el PDF trae el mismo texto, sin interpretar nada, y cada marca entera en su línea.
+    #[test]
+    fn el_pdf_de_una_revision_trae_el_mismo_texto_y_todas_las_marcas() {
+        let (cuerpo, marcas) = cuerpo_de_una_revision();
+        let t0 = std::time::Instant::now();
+        let pdf = pdf_de_texto(&cuerpo).unwrap();
+        let (ms, kb) = (t0.elapsed().as_millis(), pdf.len().div_ceil(1000));
+        let n = cuerpo.len_utf16();
+        println!("{n} caracteres, {} marcas: {ms} ms, {kb} KB", marcas.len());
+        assert!(n >= 110_000);
+        let leido = texto_de(pdf);
+        let sin_cortes = |t: &str| t.replace('\n', "");
+        // Un PDF no tiene tabuladores: van como cuatro espacios.
+        let original = cuerpo.to_string_lossy().replace('\t', "    ");
+        let (esperado, llego) = (sin_cortes(&original), sin_cortes(&leido));
+        let distinto = esperado
+            .chars()
+            .zip(llego.chars())
+            .position(|(a, b)| a != b);
+        let cerca = |t: &str| {
+            t.chars()
+                .skip(distinto.unwrap_or(0).saturating_sub(20))
+                .take(60)
+                .collect::<String>()
+        };
+        assert!(
+            esperado == llego,
+            "distinto en {distinto:?}: «{}» llegó «{}»",
+            cerca(&esperado),
+            cerca(&llego)
+        );
+        let en_su_linea: Vec<&str> = leido
+            .lines()
+            .filter(|l| l.contains("CC-MARCA") || l.contains("]]"))
+            .collect();
+        assert_eq!(en_su_linea, marcas);
+    }
+
+    // OPE-020: lo que se sale de la hoja no lo lee nadie, tampoco en una línea sin espacios, donde typst no siempre corta.
+    #[test]
+    fn una_linea_sin_espacios_no_se_sale_de_la_hoja() {
+        for tramo in [
+            "M",
+            "@",
+            "—",
+            "10/",
+            "1-",
+            "a.b/",
+            "palabra\u{a0}",
+            "%C3%A9",
+            "▮",
+            "É",
+        ] {
+            let linea = format!("{}FIN", tramo.repeat(120));
+            let leido = texto_de(pdf_de_texto(&Text::from(linea.as_str())).unwrap());
+            assert_eq!(leido.replace('\n', ""), linea);
+        }
+    }
+
+    // OPE-020: el nombre decide el formato, y el mismo cuerpo da siempre los mismos bytes: su sha256 va al registro.
+    #[test]
+    fn el_archivo_adjunto_es_el_texto_o_su_pdf_segun_su_nombre() {
+        let cuerpo = Text::from("línea 1\r\n#línea 2 🧪");
+        let en = |nombre: &str| bytes_del_adjunto(Path::new(nombre), &cuerpo).unwrap();
+        assert_eq!(en("respuestas-1.txt"), cuerpo.to_string_lossy().as_bytes());
+        let pdf = en("respuestas-1.pdf");
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert_eq!(pdf, en("respuestas-1.pdf"));
     }
 
     // INF-014: cada página mide 612 x 792 pt.

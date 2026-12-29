@@ -39,9 +39,15 @@ fn marca(texto: impl Into<String>) {
 
 const LA_PREGUNTA: &str =
     "Primera línea de la pregunta\nSegunda línea, con ñ y acentos: áéíóú\n\nCuarta, tras una vacía";
-// D62 y PART-055: qwen verifica; Muse y MiniMax investigan (clase investigador).
+// D62 y PART-055: qwen verifica; Muse y Consensus investigan (clase investigador).
 const POOL: [&str; 7] = [
-    "chatgpt", "gemini", "claude", "grok", "mistral", "muse", "minimax",
+    "chatgpt",
+    "gemini",
+    "claude",
+    "grok",
+    "mistral",
+    "muse",
+    "consensus",
 ];
 const A_MANO: &str = "Pregunta escrita a mano en cada página";
 // PART-038 (E8): el estado que cada investigador del POOL escribe en su hallazgo.
@@ -167,10 +173,11 @@ async fn con_el_boton(i: &Interfaz, etapa: &str, si: bool) -> (bool, String) {
     (bien, visto)
 }
 
-/// Lo que hace el proveedor: responder y terminar.
+/// Lo que hace el proveedor: responder y terminar. El <article> y la clase `prose` son los de la página de Consensus
+/// (PART-075): sin ellos, su selector medido no encuentra la respuesta.
 async fn responder(i: &Interfaz, id: &str, texto: &str) -> Result<String, String> {
     let js = format!(
-        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta'; r.textContent = {}; document.getElementById('chat').append(r); document.getElementById('detener')?.remove(); return 'ok'; }})()",
+        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta prose'; r.textContent = {}; const a = document.createElement('article'); a.append(r); document.getElementById('chat').append(a); document.getElementById('detener')?.remove(); return 'ok'; }})()",
         cadena_js(texto)
     );
     en(i, id, &js).await
@@ -204,7 +211,7 @@ async fn archivos_de_grok(i: &Interfaz, a: &mut Anotador) {
         .collect();
     let en_disco =
         std::fs::read_dir(&dir).map_or(0, |d| d.flatten().filter(|e| e.path().is_file()).count());
-    // PART-059 (AC1): MiniMax ya dejó los suyos (se recaptura antes de Grok): en disco, uno por archivo registrado.
+    // PART-059 (AC1): Consensus ya dejó los suyos (se recaptura antes de Grok): en disco, uno por archivo registrado.
     let registrados: std::collections::HashSet<String> = de_la_ronda(&h, "archivo", &ronda)
         .into_iter()
         .filter_map(|x| {
@@ -330,10 +337,10 @@ fn nombres_de(codigos: &HashMap<String, String>, ids: &[&str]) -> Vec<String> {
     let mut v = Vec::new();
     for id in POOL.iter().filter(|p| ids.contains(p)) {
         let c = codigo(codigos, id);
-        // Lo que guardan las páginas falsas: Grok, una png y un PDF; MiniMax, una png, un .md, un .zip y una .svg.
+        // Lo que guardan las páginas falsas: Grok, una png y un PDF; Consensus, una png, un .md, un .zip y una .svg.
         let otro = if *id == "grok" { "pdf" } else { "md" };
         v.extend([format!("{c}-1.png"), format!("{c}-2.{otro}")]);
-        // PART-054 (AC3): la .svg de MiniMax llega como texto (la .zip no pasa).
+        // PART-054 (AC3): la .svg de Consensus llega como texto (la .zip no pasa).
         if *id != "grok" {
             v.push(format!("{c}-4.svg.txt"));
         }
@@ -344,6 +351,11 @@ fn nombres_de(codigos: &HashMap<String, String>, ids: &[&str]) -> Vec<String> {
 /// PART-053 (AC2): la pregunta como la pega la app, con la línea de formatos al final.
 fn pregunta_pegada() -> String {
     nucleo::archivos::con_linea_de_formatos(LA_PREGUNTA)
+}
+
+/// OPE-021: una pregunta que cabe en Consensus, con la que su revisión de pares no.
+fn pregunta_larga() -> String {
+    "Una pregunta larga, con ñ y acentos. ".repeat(200)
 }
 
 async fn hechos(i: &Interfaz) -> Vec<Hecho> {
@@ -467,6 +479,16 @@ pub async fn correr(i: Rc<Interfaz>, salida: &Path) -> i32 {
     if listo_para(&mut a, &i, "ronda con «Ninguno» de verificador 3").await {
         let r = ronda_sin_tercero(&mut a, &i).await;
         a.grupo("ronda con «Ninguno» de verificador 3", r);
+    }
+    marca("seguir sin un investigador");
+    if listo_para(&mut a, &i, "seguir sin un investigador").await {
+        let r = seguir_sin_un_investigador(&mut a, &i).await;
+        a.grupo("seguir sin un investigador", r);
+    }
+    marca("límite de una página");
+    if listo_para(&mut a, &i, "límite de caracteres de una página").await {
+        let r = limite_de_una_pagina(&mut a, &i).await;
+        a.grupo("límite de caracteres de una página", r);
     }
     let (texto, mut codigo) = a.cerrar();
     if let Ok(_g) = MARCAS.lock() {
@@ -880,7 +902,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         &format!("título, cuerpo, botones, foco: {leido:?}; Esc {esc}; foco después «{foco}»; clics {clics_esc}; error al leer: {error_leido:?} / {error_foco:?}{}", y_medido(&medido_leido)),
     );
     // ESC-016/017: un caso de falla por panel. Gemini con el texto cambiado, Claude con un mensaje ya enviado,
-    // Mistral sin botón y MiniMax con una página que se traga el clic; los demás se envían (Muse con Enter).
+    // Mistral sin botón y Consensus con una página que se traga el clic; los demás se envían (Muse con Enter).
     en(
         i,
         "gemini",
@@ -899,7 +921,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "document.getElementById('enviar').remove(); 'ok'",
     )
     .await?;
-    en(i, "minimax", "document.body.dataset.tragar = '1'; 'ok'").await?;
+    en(i, "consensus", "document.body.dataset.tragar = '1'; 'ok'").await?;
     // ESC-018: la invocación de una skill delante de lo pegado no es un texto cambiado: ChatGPT se envía igual.
     en(
         i,
@@ -921,7 +943,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         dialogo_si
             && llego
             && clics
-                == "chatgpt 1 boton, gemini 0 , claude 0 , grok 0 , mistral 0 , muse 1 avatar+enter, minimax 1 boton"
+                == "chatgpt 1 boton, gemini 0 , claude 0 , grok 0 , mistral 0 , muse 1 avatar+enter, consensus 1 boton"
             && !visto_si.contains("Grok"),
         "enviar a todos: «Sí», un clic por panel elegible y Muse con Enter tras su avatar",
         &format!("{visto_si}; «{}»; {clics}", resultado()),
@@ -937,7 +959,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         ("gemini", SendOutcome::NotSent(NotSent::TextChanged)),
         ("claude", SendOutcome::NotSent(NotSent::AlreadySent)),
         ("mistral", SendOutcome::NotSent(NotSent::NoButton)),
-        ("minimax", SendOutcome::Sent { seen: false }),
+        ("consensus", SendOutcome::Sent { seen: false }),
     ] {
         i.seleccionar(id);
         esperar(400).await;
@@ -975,17 +997,20 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
             ui.get_ocupado()
         ),
     );
-    // ESC-017: MiniMax se pulsó sin comprobación: un segundo «Enviar a todos» no lo vuelve a pulsar.
+    // ESC-017: Consensus se pulsó sin comprobación: un segundo «Enviar a todos» no lo vuelve a pulsar.
     let (_, visto_otra) = con_el_boton(i, "investigacion", true).await;
     let segundo = hasta(60, || resultado().starts_with("Enviado en 0 de 3")).await;
-    let (n_minimax, _) = envios(i, "minimax").await;
+    let (n_consensus, _) = envios(i, "consensus").await;
     a.anotar(
         segundo
-            && n_minimax == 1
-            && !visto_otra.contains("MiniMax")
+            && n_consensus == 1
+            && !visto_otra.contains("Consensus")
             && visto_otra.contains("Mistral"),
         "enviar a todos: sin comprobar no se reintenta",
-        &format!("{visto_otra}; «{}»; MiniMax {n_minimax} clic", resultado()),
+        &format!(
+            "{visto_otra}; «{}»; Consensus {n_consensus} clic",
+            resultado()
+        ),
     );
     // Los que fallaron se envían a mano, como antes del botón.
     let pregunta = format!(
@@ -999,8 +1024,8 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "document.getElementById('previo').remove(); 'ok'",
     )
     .await?;
-    en(i, "minimax", "document.body.dataset.tragar = ''; 'ok'").await?;
-    for id in ["gemini", "claude", "grok", "mistral", "minimax"] {
+    en(i, "consensus", "document.body.dataset.tragar = ''; 'ok'").await?;
+    for id in ["gemini", "claude", "grok", "mistral", "consensus"] {
         enviar(i, id).await?;
     }
     // PART-059 (AC1): enviado o no, el estado es el mismo: la app no lee si la página responde.
@@ -1035,8 +1060,15 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         };
         responder(i, id, &t).await?;
     }
-    let terminados = ["chatgpt", "gemini", "claude", "mistral", "muse", "minimax"];
-    // PART-059 (AC1): «Capturar todos» cuenta los pegados, también MiniMax, que no terminó.
+    let terminados = [
+        "chatgpt",
+        "gemini",
+        "claude",
+        "mistral",
+        "muse",
+        "consensus",
+    ];
+    // PART-059 (AC1): «Capturar todos» cuenta los pegados, también Consensus, que no terminó.
     let listos = hasta(30, || {
         POOL.iter()
             .filter(|id| **id != "grok")
@@ -1141,26 +1173,26 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     // PRU-018: para las capturas de la etapa con un panel con problema.
     copiar(&i.datos, &con_sufijo(salida, ".investigacion")).map_err(|e| e.to_string())?;
 
-    // MiniMax vuelve a responder: la segunda captura confirma la continuidad (no navegó).
-    responder(i, "minimax", &respuesta_de("minimax")).await?;
+    // Consensus vuelve a responder: la segunda captura confirma la continuidad (no navegó).
+    responder(i, "consensus", &respuesta_de("consensus")).await?;
     // PART-051 (CAP-017): una imagen y descargas que llegan tarde, enseguida o nunca (PART-052, AC 3 y 4).
-    en(i, "minimax", "binariosDePrueba('cuelga')").await?;
+    en(i, "consensus", "binariosDePrueba('cuelga')").await?;
     // PART-059 (AC1): ya capturado, se recaptura desde «Más…».
-    i.seleccionar("minimax");
+    i.seleccionar("consensus");
     hasta(30, || {
-        ui.get_cabecera_titulo().starts_with("MiniMax") && !ui.get_ocupado()
+        ui.get_cabecera_titulo().starts_with("Consensus") && !ui.get_ocupado()
     })
     .await;
     renglon(i, "panel", "Capturar este panel (Investigación)", true);
     let mut tardia = None;
     for _ in 0..300 {
         let h = hechos(i).await;
-        let de_minimax: Vec<_> = de_tipo(&h, "respuesta")
+        let de_consensus: Vec<_> = de_tipo(&h, "respuesta")
             .into_iter()
-            .filter(|r| texto_de(r, "proveedorId").as_deref() == Some("minimax"))
+            .filter(|r| texto_de(r, "proveedorId").as_deref() == Some("consensus"))
             .collect();
-        if de_minimax.len() > 1 {
-            tardia = de_minimax.last().and_then(|r| continuidad(r));
+        if de_consensus.len() > 1 {
+            tardia = de_consensus.last().and_then(|r| continuidad(r));
             break;
         }
         esperar(200).await;
@@ -1174,11 +1206,11 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     // propio archivo; los que quedan al vencer el techo de la respuesta llevan su motivo.
     // PART-053: el ZIP y el SVG con código llegan enseguida y se guardan; las dos lentas no, por el techo de cada
     // descarga o el de la respuesta según cuánto tardaron las demás.
-    let guardados = "De MiniMax se guardaron 4 de 7 archivos de la respuesta. No se guardaron: Descargar tarde (la página no empezó la descarga en 10 s); Descargar lento 1 (";
+    let guardados = "De Consensus se guardaron 4 de 7 archivos de la respuesta. No se guardaron: Descargar tarde (la página no empezó la descarga en 10 s); Descargar lento 1 (";
     hasta(30, || ui.get_resultado().contains(guardados)).await;
-    let de_minimax: Vec<String> = de_tipo(&hechos(i).await, "archivo")
+    let de_consensus: Vec<String> = de_tipo(&hechos(i).await, "archivo")
         .into_iter()
-        .filter(|x| texto_de(x, "proveedorId").as_deref() == Some("minimax"))
+        .filter(|x| texto_de(x, "proveedorId").as_deref() == Some("consensus"))
         .filter_map(|x| texto_de(x, "nombreEnPagina"))
         .collect();
     let r = ui.get_resultado().to_string();
@@ -1189,12 +1221,12 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
                 "Si los necesitas, pídele que escriba su contenido en el chat y vuelve a capturar.",
             )
             && ui.get_resultado_problema()
-            && de_minimax.iter().any(|n| n == "tabla.md")
-            && de_minimax.iter().any(|n| n == "paquete.zip")
-            && de_minimax.iter().any(|n| n == "grafico.svg")
-            && !de_minimax.iter().any(|n| n == "tarde.pdf"),
-        "aviso parcial de los archivos de MiniMax",
-        &format!("{r}; archivos {de_minimax:?}"),
+            && de_consensus.iter().any(|n| n == "tabla.md")
+            && de_consensus.iter().any(|n| n == "paquete.zip")
+            && de_consensus.iter().any(|n| n == "grafico.svg")
+            && !de_consensus.iter().any(|n| n == "tarde.pdf"),
+        "aviso parcial de los archivos de Consensus",
+        &format!("{r}; archivos {de_consensus:?}"),
     );
     // Grok respondió después de pegar aquí: se captura solo ese panel.
     // PART-051 (CAP-017, CAP-018): su respuesta trae una imagen, un ícono, un PDF y fuentes aparte.
@@ -1351,6 +1383,29 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
             "\"{}\"; líneas del registro {lineas_antes} → {lineas_despues}",
             paso()
         ),
+    );
+
+    // OPE-021: con una pregunta con la que la revisión de pares no va a caber en Consensus, el aviso se abre aunque
+    // se haya omitido, y termina en cuánto acortarla.
+    let larga = pregunta_larga();
+    let consejo = POOL.map(String::from);
+    let limite = puerta::avisos_de_limite(&i.specs, &consejo, &larga);
+    let habia = ui.get_pregunta();
+    ui.set_pregunta(larga.into());
+    ui.invoke_paso();
+    let abre = hasta(5, || ui.get_capa_abierta()).await;
+    let dicho = ui.get_dialogo_texto().to_string();
+    let titulo = ui.get_dialogo_titulo().to_string();
+    ui.invoke_dialogo_cancelar();
+    ui.set_pregunta(habia);
+    a.anotar(
+        abre && titulo == "Antes de pegar la pregunta"
+            && limite.len() == 1
+            && limite[0].starts_with("Consensus admite 10.000 caracteres por mensaje. Con esta pregunta, su revisión de pares tendría ")
+            && dicho.ends_with(&format!("\n\n{}", limite[0]))
+            && ronda_actual(i).await.is_none(),
+        "antes de pegar, el aviso dice en quién no cabrá la revisión de pares",
+        &format!("abre {abre}; «{titulo}»; «{dicho}»"),
     );
 
     // Capturar lo que ya está en pantalla, sin pegar, y declarar la pregunta (historia 40).
@@ -1568,6 +1623,18 @@ fn renglon(i: &Rc<Interfaz>, cual: &str, texto: &str, pulsar: bool) -> Option<bo
     habilitado
 }
 
+/// Por qué ese renglón del menú «Ronda…» está deshabilitado; vacío si no lo está.
+fn motivo_en_ronda(i: &Rc<Interfaz>, texto: &str) -> Option<String> {
+    i.abrir_menu("ronda");
+    let motivo = i
+        .menu
+        .iter()
+        .find(|r| r.texto == texto)
+        .map(|r| r.motivo.to_string());
+    i.ui.set_menu_abierto(false);
+    motivo
+}
+
 fn revision_pares_de(i: &Interfaz, id: &str) -> Option<nucleo::puerta::RevisionPares> {
     i.ronda
         .borrow()
@@ -1731,10 +1798,13 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
     hasta(240, || resultado().starts_with("Revisión de pares pegada")).await;
     // PART-058 (AC5): los P los baraja la ronda; el sello dice el de cada uno.
     let cods = codigos(i).await;
-    let zip = format!("{}-3.zip de MiniMax (es un ZIP)", codigo(&cods, "minimax"));
+    let zip = format!(
+        "{}-3.zip de Consensus (es un ZIP)",
+        codigo(&cods, "consensus")
+    );
     a.anotar(
         resultado()
-            == format!("Revisión de pares pegada en 6 de 7. No se pegó en: Mistral; cada uno dice qué pasó. Comprueba que el archivo quedó adjunto, revísala y envíala. A ChatGPT no pasaron 1 de 6 archivos de las respuestas: {zip}. A Gemini no pasaron 1 de 6 archivos de las respuestas: {zip}. A Claude no pasaron 1 de 6 archivos de las respuestas: {zip}. A Grok no pasaron 1 de 4 archivos de las respuestas: {zip}. A Muse no pasaron 1 de 6 archivos de las respuestas: {zip}."),
+            == format!("Revisión de pares pegada en 6 de 7. No se pegó en: Mistral; cada uno dice qué pasó. Comprueba que el archivo quedó adjunto, revísala y envíala. A ChatGPT no pasaron 1 de 6 archivos de las respuestas: {zip}. A Gemini no pasaron 1 de 6 archivos de las respuestas: {zip}. A Claude no pasaron 1 de 6 archivos de las respuestas: {zip}. A Grok no pasaron 1 de 4 archivos de las respuestas: {zip}. A Muse no pasaron 1 de 6 archivos de las respuestas: {zip}. A Consensus no pasaron 1 de 2 archivos de las respuestas: {}-1.png de Grok (la página no acepta ese formato).", codigo(&cods, "grok")),
         "resultado de la revisión de pares",
         &resultado(),
     );
@@ -1750,14 +1820,12 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         let adjunto = texto_en(i, id, "document.getElementById('archivo').textContent").await;
         let nombre = op.nombre_archivo.clone().unwrap_or_default();
         let en_disco = std::fs::read(i.datos.join("revisiones-pares").join(&nombre)).ok();
+        // El texto tal cual o, para Consensus, su PDF (OPE-020).
         let cuerpo = op
             .cuerpo_archivo
             .as_ref()
-            .map(|c| c.to_string_lossy().into_owned());
-        let igual = match (&en_disco, &cuerpo) {
-            (Some(b), Some(c)) => b.as_slice() == c.as_bytes(),
-            _ => false,
-        };
+            .and_then(|c| informe_pdf::bytes_del_adjunto(Path::new(&nombre), c).ok());
+        let igual = cuerpo.is_some() && en_disco == cuerpo;
         // PART-026 (4.3): las marcas de la revisión de pares quedan en disco, una por línea, junto al archivo.
         let marcas_en_disco =
             nucleo::revision_pares::leer_marcas(&i.datos.join("revisiones-pares").join(&nombre));
@@ -1778,17 +1846,49 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         "conversación nueva de la app, texto y archivo",
         &format!("{} de 6: [{}]", bien.len(), bien.join(",")),
     );
-    // PART-053: cada uno revisa los archivos de los demás (los de Grok y MiniMax). MiniMax no tiene tope en
-    // su spec (PART-055: sus adjuntos se miden en vivo; si cambian, cambia lo que recibe aquí).
+    // PART-053: cada uno revisa los archivos de los demás (los de Grok y Consensus). La página de Consensus solo
+    // recibe PDF (OPE-020): de Grok le llega el PDF y no la imagen.
     for id in POOL.iter().filter(|id| **id != "mistral") {
         let esperados = match *id {
-            "grok" => nombres_de(&cods, &["minimax"]),
-            "minimax" => nombres_de(&cods, &["grok"]),
-            _ => nombres_de(&cods, &["grok", "minimax"]),
+            "grok" => nombres_de(&cods, &["consensus"]),
+            "consensus" => vec![format!("{}-2.pdf", codigo(&cods, "grok"))],
+            _ => nombres_de(&cods, &["grok", "consensus"]),
         };
         archivos_en_la_etapa(a, i, "la revisión de pares", id, &esperados).await;
     }
     let h = hechos(i).await;
+    // OPE-020: a Consensus le llegó un PDF y a los demás un .txt; el hecho guarda el tamaño y el sha256 del PDF.
+    let nombre_de = |id: &str| {
+        revision_pares_de(i, id)
+            .and_then(|o| o.nombre_archivo)
+            .unwrap_or_default()
+    };
+    let nombre = nombre_de("consensus");
+    let pdf = std::fs::read(i.datos.join("revisiones-pares").join(&nombre)).unwrap_or_default();
+    let textos = POOL
+        .iter()
+        .filter(|id| nombre_de(id).ends_with(".txt"))
+        .count();
+    let anotado = de_la_ronda(&h, "pegado", &ronda)
+        .into_iter()
+        .rfind(|x| texto_de(x, "proveedorId").as_deref() == Some("consensus"));
+    let (bytes, sha) = (
+        anotado.and_then(|x| x.entero("bytesArchivo")),
+        anotado.and_then(|x| texto_de(x, "sha256Archivo")),
+    );
+    a.anotar(
+        nombre.starts_with("respuestas-")
+            && nombre.ends_with(".pdf")
+            && pdf.starts_with(b"%PDF-")
+            && textos == 5
+            && bytes == Some(pdf.len() as i64)
+            && sha == Some(nucleo::archivos::sha256_hex(&pdf)),
+        "la revisión de pares llega en PDF a la página que solo recibe PDF",
+        &format!(
+            "Consensus {nombre}, {} bytes; {textos} en .txt; el registro {bytes:?} y {sha:?}",
+            pdf.len()
+        ),
+    );
     let sellos = de_la_ronda(&h, "sello", &ronda).len();
     a.anotar(
         sellos == 7,
@@ -2186,7 +2286,7 @@ async fn responder_en_parrafos(i: &Interfaz, id: &str, lineas: &[&str]) -> Resul
     let mut b = Vec::new();
     json::write(&lista, &mut b);
     let js = format!(
-        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta'; for (const l of {}) {{ const p = document.createElement('p'); p.textContent = l; r.append(p); }} document.getElementById('chat').append(r); document.getElementById('detener')?.remove(); return 'ok'; }})()",
+        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta prose'; for (const l of {}) {{ const p = document.createElement('p'); p.textContent = l; r.append(p); }} const a = document.createElement('article'); a.append(r); document.getElementById('chat').append(a); document.getElementById('detener')?.remove(); return 'ok'; }})()",
         String::from_utf8_lossy(&b)
     );
     en(i, id, &js).await
@@ -2292,7 +2392,7 @@ async fn roles(
     let vacio = chat_vacio(i, "deepseek").await;
     a.anotar(
         resultado()
-            == format!("Prompt pegado en DeepSeek. Comprueba que el archivo quedó adjunto, revísalo y envíalo. A DeepSeek no pasaron 1 de 6 archivos de las respuestas: {}-3.zip de MiniMax (es un ZIP).", codigo(&cods, "minimax"))
+            == format!("Prompt pegado en DeepSeek. Comprueba que el archivo quedó adjunto, revísalo y envíalo. A DeepSeek no pasaron 1 de 6 archivos de las respuestas: {}-3.zip de Consensus (es un ZIP).", codigo(&cods, "consensus"))
             && vacio
             && !prompt_integrador.is_empty()
             && compositor(i, "deepseek").await == con_archivos(i, "deepseek", &prompt_integrador, true).await
@@ -2315,7 +2415,7 @@ async fn roles(
         i,
         "la integración",
         "deepseek",
-        &nombres_de(&cods, &["grok", "minimax"]),
+        &nombres_de(&cods, &["grok", "consensus"]),
     )
     .await;
 
@@ -2622,7 +2722,7 @@ async fn roles(
     );
     a.anotar(
         resultado()
-            == format!("Prompt pegado en DeepSeek. Comprueba que el archivo quedó adjunto, revísalo y envíalo. A DeepSeek no pasaron 1 de 6 archivos de las respuestas: {}-3.zip de MiniMax (es un ZIP).", codigo(&cods, "minimax"))
+            == format!("Prompt pegado en DeepSeek. Comprueba que el archivo quedó adjunto, revísalo y envíalo. A DeepSeek no pasaron 1 de 6 archivos de las respuestas: {}-3.zip de Consensus (es un ZIP).", codigo(&cods, "consensus"))
             && compositor(i, "deepseek").await == con_archivos(i, "deepseek", &armado(i, "redaccion").await, true).await
             && adjunto == esperado
             && con_marca,
@@ -2634,7 +2734,7 @@ async fn roles(
         i,
         "la redacción",
         "deepseek",
-        &nombres_de(&cods, &["grok", "minimax"]),
+        &nombres_de(&cods, &["grok", "consensus"]),
     )
     .await;
     let (dialogo, visto) = con_el_boton(i, "redaccion", true).await;
@@ -2863,12 +2963,12 @@ async fn roles(
     a.anotar(
         en_subcarpeta
             == [
+                "Consensus — 1.png",
+                "Consensus — 2.md",
+                "Consensus — 3.zip",
+                "Consensus — 4.svg.txt",
                 "Grok — 1.png",
                 "Grok — 2.pdf",
-                "MiniMax — 1.png",
-                "MiniMax — 2.md",
-                "MiniMax — 3.zip",
-                "MiniMax — 4.svg.txt",
             ],
         "archivos de los investigadores en su subcarpeta",
         &en_subcarpeta.join(", "),
@@ -2994,6 +3094,323 @@ async fn roles(
     Ok(())
 }
 
+/// Una ronda nueva con esos investigadores y dos verificadores; dice si abrió sus paneles.
+async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+    let ui = &i.ui;
+    let idx = |id: &str| {
+        i.ids_op
+            .iter()
+            .position(|c| c == id)
+            .map_or(-1, |p| p as i32)
+    };
+    i.poner_investigadores(ids);
+    ui.set_idx_integrador(idx("deepseek"));
+    ui.set_idx_verificador1(idx("glm"));
+    ui.set_idx_verificador2(idx("qwen"));
+    ui.set_idx_verificador3(0);
+    ui.set_idx_redactor(idx("deepseek"));
+    ui.invoke_guardar();
+    ui.invoke_empezar();
+    if ronda_actual(i).await.is_some() {
+        i.dialogo_abandonar();
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || {
+        ids.iter().all(|id| i.panel_de(id).is_some())
+            && ui.get_paso_texto() == "Pegar la pregunta en los paneles"
+    })
+    .await
+}
+
+/// Responde en ese panel y lo captura con su propio botón.
+async fn responder_y_capturar(i: &Interfaz, id: &str, respuesta: &str) -> Result<(), String> {
+    let ui = &i.ui;
+    responder(i, id, respuesta).await?;
+    i.seleccionar(id);
+    hasta(30, || {
+        ui.get_accion_texto().starts_with("Capturar este panel")
+            && ui.get_paso_habilitado()
+            && !ui.get_ocupado()
+    })
+    .await;
+    ui.invoke_accion_panel();
+    hasta(30, || {
+        estado_en_la_lista(i, id) == "Capturado" && !ui.get_ocupado()
+    })
+    .await;
+    Ok(())
+}
+
+/// Abre «Seguir sin un investigador…»; dice si el renglón estaba habilitado y el diálogo abrió con sus opciones.
+async fn abrir_el_retiro(i: &Rc<Interfaz>) -> bool {
+    renglon(i, "ronda", nucleo::ronda::RETIRO_MENU, true) == Some(true)
+        && hasta(10, || {
+            i.ui.get_capa_abierta() && i.ui.get_dialogo_opciones().row_count() > 0
+        })
+        .await
+}
+
+/// La investigación entera de esos investigadores, y su revisión de pares pegada y enviada. Con `callado`, ese no
+/// responde y la ronda sigue sin él. Dice si se preguntaron las partes del informe.
+async fn investigar_y_enviar_la_revision(
+    i: &Rc<Interfaz>,
+    pregunta: &str,
+    ids: &[&str],
+    callado: Option<&str>,
+) -> Result<bool, String> {
+    let ui = &i.ui;
+    let paso = || ui.get_paso_texto().to_string();
+    let resultado = || ui.get_resultado().to_string();
+    let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
+    ui.set_pregunta(pregunta.into());
+    ui.invoke_paso();
+    if hasta(5, || ui.get_capa_abierta()).await {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || resultado().starts_with("Pegada")).await;
+    con_el_boton(i, "investigacion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    if let Some(callado) = callado {
+        for id in ids {
+            responder_y_capturar(i, id, &respuesta_de(id)).await?;
+        }
+        hasta(30, || paso() == "Capturar todos (1)" && habilitado()).await;
+        if abrir_el_retiro(i).await {
+            ui.set_dialogo_campo(nucleo::ronda::retiro_boton(callado).into());
+            ui.invoke_dialogo_aceptar();
+        }
+    } else {
+        for id in ids {
+            responder(i, id, &respuesta_de(id)).await?;
+        }
+        hasta(30, || {
+            paso() == format!("Capturar todos ({})", ids.len()) && habilitado()
+        })
+        .await;
+        ui.invoke_paso();
+    }
+    let partes = espera_las_partes(ui, 10).await;
+    if partes {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || {
+        paso() == "Pegar la revisión de pares en los paneles" && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    if hasta(5, || ui.get_capa_abierta()).await {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(120, || {
+        resultado().starts_with("Revisión de pares pegada") && !ui.get_ocupado()
+    })
+    .await;
+    con_el_boton(i, "revision-pares", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    Ok(partes)
+}
+
+/// RON-020 (PART-076, AC1, AC3, AC4 y AC7): cuatro investigadores; la ronda sigue sin el que no respondió la pregunta
+/// y, con el teclado, sin el que no hizo la revisión de pares.
+async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
+    use nucleo::ronda as t;
+    let ui = &i.ui;
+    let w = lector::hwnd_de(ui.window()).ok_or("sin el HWND de la ventana")?;
+    let paso = || ui.get_paso_texto().to_string();
+    let resultado = || ui.get_resultado().to_string();
+    let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
+    let tres = ["chatgpt", "gemini", "claude"];
+    let abiertos = empezar_sin_tercero(i, &["chatgpt", "gemini", "claude", "grok"]).await;
+    let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
+    a.anotar(
+        abiertos && motivo.as_deref() == Some(t::RETIRO_SIN_RONDA),
+        "sin una ronda abierta, no se puede seguir sin un investigador",
+        &format!("paneles {abiertos}; {motivo:?}"),
+    );
+
+    let partes = investigar_y_enviar_la_revision(i, LA_PREGUNTA, &tres, Some("grok")).await?;
+    a.anotar(
+        partes
+            && resultado().starts_with("Enviado")
+            && estado_en_la_lista(i, "grok") == "Fuera de la ronda",
+        "sin quien no respondió, se preguntan las partes y la revisión de pares sigue con los demás",
+        &format!(
+            "partes {partes}; «{}»; Grok «{}»",
+            resultado(),
+            estado_en_la_lista(i, "grok")
+        ),
+    );
+    for id in &tres[..2] {
+        let hallazgo = format!(
+            "CONVERGENCIA|ALCANCE|P1,P2|VERIFICADO|Coinciden ({id}); fuente https://example.org/{id}."
+        );
+        responder_y_capturar(i, id, &hallazgo).await?;
+    }
+    hasta(30, || paso() == "Capturar todos (1)" && habilitado()).await;
+    let espera = paso();
+    let abre = abrir_el_retiro(i).await;
+    let opciones: Vec<String> = ui
+        .get_dialogo_opciones()
+        .iter()
+        .map(|o| o.to_string())
+        .collect();
+    a.anotar(
+        espera == "Capturar todos (1)"
+            && abre
+            && ui.get_dialogo_titulo() == t::DIALOGO_RETIRO_TITULO
+            && ui.get_dialogo_texto() == t::DIALOGO_RETIRO_TEXTO
+            && opciones == ["Seguir sin Claude"],
+        "el diálogo ofrece seguir solo sin quien falta capturar",
+        &format!("«{espera}»; abre {abre}; {opciones:?}"),
+    );
+
+    // AC7: cada botón se anuncia con su nombre y el foco empieza en «Cancelar».
+    esperar(500).await;
+    let botones = uia(w, |u| {
+        let nodos = u.nodos()?;
+        let desde = nodos
+            .iter()
+            .position(|n| n.tipo == GRUPO && n.nombre == t::DIALOGO_RETIRO_TITULO)
+            .ok_or("sin el diálogo en el árbol")?;
+        let nombres: Vec<String> = nodos[desde..]
+            .iter()
+            .filter(|n| n.tipo == lector::BOTON)
+            .map(|n| n.nombre.clone())
+            .collect();
+        Ok((nombres, u.enfocado()?.nombre))
+    })
+    .await;
+    a.anotar(
+        botones
+            == Ok((
+                vec!["Seguir sin Claude".into(), "Cancelar".into()],
+                "Cancelar".into(),
+            )),
+        "cada botón del diálogo se anuncia con su nombre y el foco empieza en «Cancelar»",
+        &format!("{botones:?}"),
+    );
+    let antes = lineas_del_registro(i).await;
+    let escape = pulsar(w, &[ESC]).await;
+    let sin_cambios =
+        !ui.get_capa_abierta() && lineas_del_registro(i).await == antes && paso() == espera;
+    a.anotar(
+        escape && sin_cambios,
+        "Escape cierra el diálogo y la ronda queda igual",
+        &format!("tecla {escape}; sin cambios {sin_cambios}; {antes} líneas"),
+    );
+
+    // AC1 y AC7: Tab llega a la opción e Intro la elige.
+    let otra_vez = abrir_el_retiro(i).await;
+    esperar(500).await;
+    let tab = pulsar(w, &[TAB]).await;
+    let foco = uia(w, |u| Ok(u.enfocado()?.nombre)).await;
+    let intro = pulsar(w, &[ENTER]).await;
+    hasta(30, || {
+        paso() == "Pegar el prompt del integrador" && habilitado()
+    })
+    .await;
+    let despues = lineas_del_registro(i).await;
+    let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
+    let fila = estado_en_la_lista(i, "claude");
+    a.anotar(
+        otra_vez
+            && tab
+            && foco.as_deref() == Ok("Seguir sin Claude")
+            && intro
+            && resultado() == "La ronda sigue sin Claude."
+            && despues == antes + 1
+            && paso() == "Pegar el prompt del integrador"
+            && fila == "Fuera de la ronda"
+            && motivo.as_deref() == Some(t::RETIRO_NADIE_FALTA),
+        "con Tab e Intro, la ronda sigue sin ese investigador",
+        &format!(
+            "Tab {tab} → {foco:?}; Intro {intro} → «{}»; «{espera}» → «{}»; Claude «{fila}»; {antes} → {despues} líneas; {motivo:?}",
+            resultado(),
+            paso()
+        ),
+    );
+    Ok(())
+}
+
+/// OPE-021 (PART-075, AC5): lo que pasa del límite de una página no se pega ahí: su panel dice por qué y los demás
+/// reciben lo suyo. Primero la revisión de pares, con una pregunta que sí cupo; después, una pregunta de 10.001.
+async fn limite_de_una_pagina(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
+    let ui = &i.ui;
+    let resultado = || ui.get_resultado().to_string();
+    let ids = ["chatgpt", "gemini", "consensus"];
+    let consejo = ids.map(String::from);
+    let problema = async || {
+        i.seleccionar("consensus");
+        hasta(10, || {
+            ui.get_cabecera_titulo() == "Consensus · Con problema"
+        })
+        .await;
+        ui.get_cabecera_problema().to_string()
+    };
+    let abiertos = empezar_sin_tercero(i, &ids).await;
+    investigar_y_enviar_la_revision(i, &pregunta_larga(), &ids, None).await?;
+    let enviado = resultado();
+    let dicho = problema().await;
+    // Lo que anunció el aviso de antes de pegar la pregunta es lo que mide el mensaje que no cabe.
+    let aviso = puerta::avisos_de_limite(&i.specs, &consejo, &pregunta_larga()).join("");
+    let n = aviso
+        .split_once("tendría ")
+        .and_then(|(_, r)| r.split_once(':'))
+        .map_or("sin el aviso", |(n, _)| n);
+    let anotados = de_la_ronda(
+        &hechos(i).await,
+        "pegado",
+        &ronda_actual(i).await.unwrap_or_default(),
+    )
+    .into_iter()
+    .filter(|x| texto_de(x, "etapa").as_deref() == Some("revision-pares"))
+    .filter_map(|x| texto_de(x, "proveedorId"))
+    .collect::<Vec<_>>();
+    a.anotar(
+        abiertos
+            && dicho
+                == format!("Consensus admite 10.000 caracteres por mensaje y este tiene {n}: no se pegó. Acorta la pregunta en la próxima ronda o usa «Ronda…» → «Seguir sin un investigador…».")
+            && enviado == "Enviado en los 2 paneles. Captura cuando terminen."
+            && anotados == ["chatgpt", "gemini"]
+            && compositor(i, "consensus").await.is_empty()
+            && chat_vacio(i, "consensus").await,
+        "la revisión de pares que no cabe no se pega y los demás reciben la suya",
+        &format!("paneles {abiertos}; «{dicho}»; «{enviado}»; pegados {anotados:?}"),
+    );
+
+    let abiertos = empezar_sin_tercero(i, &ids).await;
+    // La línea de formatos que agrega la app y las dos líneas en blanco cuentan.
+    let agregado = nucleo::archivos::con_linea_de_formatos("")
+        .encode_utf16()
+        .count();
+    let pregunta = "a".repeat(10_001 - agregado);
+    ui.set_pregunta(pregunta.as_str().into());
+    ui.invoke_paso();
+    if hasta(5, || ui.get_capa_abierta()).await {
+        ui.invoke_dialogo_aceptar();
+    }
+    hasta(60, || resultado().starts_with("Pegada")).await;
+    let pegada = resultado();
+    let dicho = problema().await;
+    let mut iguales = 0;
+    for id in &ids[..2] {
+        iguales += usize::from(
+            compositor(i, id).await == nucleo::archivos::con_linea_de_formatos(&pregunta),
+        );
+    }
+    a.anotar(
+        abiertos
+            && pegada == "Pegada en 2 de 3. Los que fallaron dicen qué hacer en su cabecera."
+            && dicho
+                == "Consensus admite 10.000 caracteres por mensaje y este tiene 10.001: no se pegó."
+            && iguales == 2
+            && compositor(i, "consensus").await.is_empty(),
+        "la pregunta que no cabe no se pega y los demás la reciben",
+        &format!("paneles {abiertos}; «{pegada}»; «{dicho}»; {iguales} de 2 con la pregunta"),
+    );
+    Ok(())
+}
+
 /// PART-056 (AC1): otra ronda de punta a punta, con «Ninguno» de verificador 3: dos investigadores, dos verificadores
 /// y nada de Perplexity, ni en los paneles ni en el informe.
 async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
@@ -3013,32 +3430,10 @@ async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Str
             .map(|r| r.en_la_vista())
             .unwrap_or_default()
     };
-    let idx = |id: &str| {
-        i.ids_op
-            .iter()
-            .position(|c| c == id)
-            .map_or(-1, |p| p as i32)
-    };
     let dos = ["chatgpt", "gemini"];
-    i.poner_investigadores(&dos);
-    ui.set_idx_integrador(idx("deepseek"));
-    ui.set_idx_verificador1(idx("glm"));
-    ui.set_idx_verificador2(idx("qwen"));
-    ui.set_idx_verificador3(0);
-    ui.set_idx_redactor(idx("deepseek"));
-    ui.invoke_guardar();
+    let abiertos = empezar_sin_tercero(i, &dos).await;
     let guardado =
         std::fs::read_to_string(i.datos.join(nucleo::ronda::ARCHIVO_SELECCION)).unwrap_or_default();
-    ui.invoke_empezar();
-    if ronda_actual(i).await.is_some() {
-        i.dialogo_abandonar();
-        ui.invoke_dialogo_aceptar();
-    }
-    let abiertos = hasta(60, || {
-        dos.iter().all(|id| i.panel_de(id).is_some())
-            && paso() == "Pegar la pregunta en los paneles"
-    })
-    .await;
     let roles = i.ronda.borrow().as_ref().map(|r| r.roles.clone());
     a.anotar(
         guardado.contains("\"verificador3\": \"\"")
@@ -3053,39 +3448,14 @@ async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Str
         ),
     );
 
-    // Investigación.
-    ui.set_pregunta(LA_PREGUNTA.into());
-    ui.invoke_paso();
-    if hasta(5, || ui.get_capa_abierta()).await {
-        ui.invoke_dialogo_aceptar();
-    }
-    hasta(60, || resultado().starts_with("Pegada")).await;
-    con_el_boton(i, "investigacion", true).await;
-    hasta(30, || resultado().starts_with("Enviado")).await;
-    for id in dos {
-        responder(i, id, &respuesta_de(id)).await?;
-    }
-    hasta(30, || paso() == "Capturar todos (2)" && habilitado()).await;
-    ui.invoke_paso();
-    if espera_las_partes(ui, 10).await {
-        ui.invoke_dialogo_aceptar();
-    }
-
-    // Revisión de pares.
-    hasta(60, || {
-        paso() == "Pegar la revisión de pares en los paneles" && habilitado()
-    })
-    .await;
-    ui.invoke_paso();
-    if hasta(5, || ui.get_capa_abierta()).await {
-        ui.invoke_dialogo_aceptar();
-    }
-    hasta(120, || {
-        resultado().starts_with("Revisión de pares pegada") && !ui.get_ocupado()
-    })
-    .await;
-    con_el_boton(i, "revision-pares", true).await;
-    hasta(30, || resultado().starts_with("Enviado")).await;
+    investigar_y_enviar_la_revision(i, LA_PREGUNTA, &dos, None).await?;
+    // RON-020 (PART-076, AC4): con dos investigadores, seguir sin uno no se ofrece y dice por qué.
+    let motivo = motivo_en_ronda(i, nucleo::ronda::RETIRO_MENU);
+    a.anotar(
+        motivo.as_deref() == Some(nucleo::ronda::RETIRO_QUEDAN_DOS),
+        "con dos investigadores, no se puede seguir sin uno",
+        &format!("{motivo:?}"),
+    );
     for id in dos {
         let hallazgo = format!(
             "CONVERGENCIA|ALCANCE|P1,P2|VERIFICADO|Las dos coinciden ({id}); fuente https://example.org/{id}."

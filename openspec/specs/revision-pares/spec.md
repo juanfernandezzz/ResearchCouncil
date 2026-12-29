@@ -129,7 +129,7 @@ Propósito: armar para cada investigador del pool un cuerpo ciego con las respue
 
 ### OPE-018 · Términos tapados por ronda
 - Qué hace: se tapan y bloquean solo los términos, ids y dominios de los investigadores de la ronda (Delatores), no los de los operadores: un archivo o una respuesta pueden nombrar a un operador sin que se descarten. Si un investigador no trae «terminos» en specs.json, se tapa al menos su nombre visible (PART-057).
-- Condición y resultado observable: con MiniMax de investigador, «MiniMax» se tapa en las respuestas y en las copias; «Perplexity», operador, no.
+- Condición y resultado observable: con Grok de investigador, «Grok» se tapa en las respuestas y en las copias; «Perplexity», operador, no. De Consensus se tapan su dominio y sus nombres compuestos («Consensus AI»), no la palabra sola: es común en títulos en inglés, y taparla cambiaría las citas de los demás.
 - Fuente: crates/nucleo/src/revision_pares.rs (Delatores::de_la_ronda) ; crates/nucleo/src/anonimizar.rs
 - Prueba: pruebas de términos de `revision_pares` y `anonimizar` (crates/nucleo)
 - Plataforma: ambas
@@ -139,6 +139,27 @@ Propósito: armar para cada investigador del pool un cuerpo ciego con las respue
 - Condición y resultado observable: dos rondas con los mismos investigadores dan, en general, P distintos a cada proveedor.
 - Fuente: pedido de Juan del 2026-12-18 (D92.5); desvío deliberado de la Unity, que los daba en el orden del pool.
 - Prueba: automática — nucleo: dos semillas dan permutaciones distintas; una ronda con sello conserva sus códigos.
+- Plataforma: ambas
+
+### OPE-020 · La revisión de pares en PDF (PART-075)
+- Qué hace: si la página solo recibe PDF, el archivo de la revisión de pares se entrega en PDF, con el mismo texto y las mismas marcas que tendría el .txt, cada marca entera en su línea, y el nombre termina en .pdf. El hecho «pegado» guarda el tamaño y el sha256 del PDF. De los archivos de las otras respuestas pasan solo los PDF; los demás van al aviso con el motivo «la página no acepta ese formato».
+- Condición y resultado observable: a Consensus le llega respuestas-….pdf; a los demás, respuestas-….txt. El texto extraído del PDF trae todas las marcas, en orden.
+- Fuente: datos medidos en consensus.app el 2026-12-27 ; crates/nucleo/src/puerta.rs ; crates/informe-pdf ; specs.json de ChatCOG («acepta»)
+- Prueba: automática — nucleo, informe-pdf y pruebaronda.
+- Plataforma: ambas
+
+### OPE-021 · El límite de caracteres de una página (PART-075)
+- Qué hace: si un mensaje pasa el «limiteMensaje» de una página, la app no lo pega ahí, deja el panel «Con problema» y dice el límite y el largo. Al pegar la pregunta avisa antes si, con ella, la revisión de pares no cabrá. El largo se cuenta como lo cuenta la página: en unidades UTF-16.
+- Condición y resultado observable: con 10.000 pasa y con 10.001 no; los demás paneles reciben lo suyo.
+- Fuente: maxlength de su cuadro de texto, medido el 2026-12-27.
+- Prueba: automática — nucleo y pruebaronda.
+- Plataforma: ambas
+
+### OPE-022 · Un investigador que cita con enlaces a su propia página (PART-075)
+- Qué hace: Consensus cita cada artículo con un enlace a la ficha que publica en su dominio. En el cuerpo y en la lista de fuentes, ese dominio se tapa como un nombre y el resto de la dirección queda, porque trae el título con el que se busca el artículo. Los demás investigadores siguen con la regla de siempre: un enlace a su propia página bloquea el cuerpo. La palabra «consensus» en la búsqueda de una URL ajena no delata a nadie.
+- Condición y resultado observable: «https://consensus.app/papers/un-titulo/abc/?utm_source=chat» llega como «https://▮▮▮/papers/un-titulo/abc/», y la revisión de pares se arma.
+- Fuente: prueba en rojo del 2026-12-27 sobre 4233465.
+- Prueba: automática — nucleo.
 - Plataforma: ambas
 
 ### INV-OPE-001 · El barajado nunca se recalcula distinto

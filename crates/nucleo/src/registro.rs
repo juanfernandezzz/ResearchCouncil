@@ -337,6 +337,18 @@ const TIPOS: &[(&str, &[Campo])] = &[
             c("elegidasEn", Text),
         ],
     ),
+    // RON-020 (PART-076): quien sale de la ronda; «etapa» es «investigacion» si no había respondido.
+    (
+        "retiro",
+        &[
+            c("esquema", Esquema),
+            c("id", Text),
+            c("rondaId", Text),
+            c("proveedorId", Text),
+            c("etapa", Text),
+            c("retiradoEn", Text),
+        ],
+    ),
     // PART-033 (D52.3, B2): lo que la captura vio y la persona debe saber: más de un mensaje suyo en la
     // conversación o un enlace de descarga en la respuesta.
     (

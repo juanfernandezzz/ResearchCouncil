@@ -137,6 +137,8 @@ pub struct InformeFinalInput {
     pub pegados: Option<String>,
     /// PART-033 (B2): una línea por aviso de captura, tras la integridad de entrega.
     pub avisos_captura: Vec<String>,
+    /// RON-020: quién salió de la ronda, una línea por cada uno, al final de «Condiciones de la ronda».
+    pub retiros: Vec<String>,
     pub semilla: Text,
     pub proveedores_cargados_incompletos: Option<Vec<String>>,
     pub integrador: Option<String>,
@@ -834,11 +836,20 @@ pub fn armar(input: &InformeFinalInput) -> Text {
     if let Some(l) = p.linea_de_lo_que_falta() {
         partes.extend(["".into(), l.into()]);
     }
+    for l in &input.retiros {
+        partes.extend(["".into(), Text::from(l.as_str())]);
+    }
+    // RON-020: son siete, menos quien salió de la ronda sin haber respondido.
+    let respuestas = match input.condiciones.len() {
+        n @ 2..=6 if !input.retiros.is_empty() => ["dos", "tres", "cuatro", "cinco", "seis"][n - 2],
+        _ => "siete",
+    };
     partes.extend([
         "".into(),
         "## Lo que este informe no dice".into(),
         "".into(),
-        "Este informe describe cómo se relacionan siete respuestas entre sí. No".into(),
+        format!("Este informe describe cómo se relacionan {respuestas} respuestas entre sí. No")
+            .into(),
         "determina cuál es correcta. La verificación mecánica comprueba que una fuente".into(),
         "existe y coincide, no que sostenga la afirmación. El informe del integrador es".into(),
         "una afirmación de un modelo con su procedencia registrada, no un resultado".into(),
@@ -1218,6 +1229,7 @@ pub(crate) mod pruebas {
             integridad_entrega: st(campo(e, "integridadEntrega")),
             pegados: None,
             avisos_captura: Vec::new(),
+            retiros: Vec::new(),
             semilla: tx(campo(e, "semilla")),
             proveedores_cargados_incompletos: opc(e, "proveedoresCargadosIncompletos").map(strs),
             integrador: opc(e, "integrador").map(st),

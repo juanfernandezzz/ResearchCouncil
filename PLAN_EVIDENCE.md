@@ -1,0 +1,204 @@
+# Evidencia por parte
+
+La salida es la real, recortada a las líneas que deciden. «Rojo» es la misma prueba antes del cambio.
+
+## PART-076 · la ronda sigue sin quien cae
+
+Commits `ec02f3c`, `ef4ed6e` y `3712180`. Comando: `cargo test -p nucleo --lib`, sin privilegios de administrador (como root fallan dos pruebas que ya fallaban en main, porque root escribe en archivos de solo lectura).
+
+Rojo, antes del cambio:
+
+```
+el_retiro_se_ofrece_solo_si_falta_alguien_y_quedan_dos ... FAILED
+el_retiro_solo_agrega_una_linea_al_registro ... FAILED            left: 58   right: 59
+el_informe_dice_quien_quedo_fuera_en_la_revision_de_pares ... FAILED
+sin_respuesta_la_revision_de_pares_se_arma_con_los_otros_seis ... FAILED
+con_sello_los_p_no_se_corren_si_cambia_el_consejo ... FAILED      left: "P2-1.pdf"   right: "P3-1.pdf"
+sin_el_septimo_la_ronda_pasa_al_integrador_y_reabierta_tambien ... FAILED
+  left: "Capturar todos"   right: "Pegar el prompt del integrador"
+test result: FAILED. 3 passed; 6 failed; 0 ignored
+```
+
+Rojo de los dos defectos que encontró la revisión independiente:
+
+```
+un_retirado_que_ya_no_esta_en_el_consejo_no_adelanta_la_ronda ... FAILED
+  left: "integracion"   right: "revision-pares"
+el_redactor_no_ve_el_nombre_de_quien_quedo_fuera ... FAILED
+  left: Some("Como dijo Kimi y también ▮▮▮, coincide.")
+ right: Some("Como dijo ▮▮▮ y también ▮▮▮, coincide.")
+```
+
+Verde: `test result: ok. 282 passed; 0 failed; 4 ignored` (main: 272, más estas 10).
+
+| AC | Dónde se ve |
+|---|---|
+| 1 | `sin_el_septimo_la_ronda_pasa_al_integrador_y_reabierta_tambien` |
+| 2 | `los_p_no_cambian_con_el_retiro_ni_si_el_retirado_es_p1`, `con_sello_los_p_no_se_corren_si_cambia_el_consejo` y `una_ronda_con_sello_conserva_sus_p_y_sin_sello_toma_los_de_su_semilla` |
+| 3 | `sin_respuesta_la_revision_de_pares_se_arma_con_los_otros_seis` |
+| 4 | `el_retiro_se_ofrece_solo_si_falta_alguien_y_quedan_dos` |
+| 5 | la misma prueba del AC 1 reabre la ronda; pruebaronda lo repite en la app |
+| 6 | `el_informe_dice_quien_quedo_fuera_en_la_revision_de_pares` y, en informe-pdf, `el_pdf_dice_quien_quedo_fuera_de_la_ronda` |
+| 7 | la ventana real de Slint, recorrida con teclas y leída por su árbol de accesibilidad, abajo |
+
+AC 7, a 1280 x 800 y a 360 x 480. Cada elemento es lo que hace Intro después de pulsar Tab esa cantidad de veces:
+
+```
+antes:   ["cancelar", "cancelar", "cancelar", "cancelar", "cancelar", "cancelar", "cancelar", "cancelar", …]
+después: ["cancelar", "Seguir sin ChatGPT", "Seguir sin Gemini", "Seguir sin Claude", "Seguir sin Grok",
+          "Seguir sin Mistral", "Seguir sin Kimi", "Seguir sin Consensus", "cancelar", …]
+Esc:     ["cancelar"]
+```
+
+Cada opción se anuncia como botón, habilitado, con su nombre («Seguir sin Kimi»), y mide 48 px de alto.
+
+pruebaronda, en Windows (la app compilada, con teclas y árbol de accesibilidad reales): 163/163 en main (corrida 5 de ci, `0623dc5`) y 174/174 en la rama (corrida 7, `70069c4`), en debug y en release. Siete de las once nuevas son de esta parte:
+
+```
+OK con Tab e Intro, la ronda sigue sin ese investigador: … «Capturar todos (1)» → «Pegar el prompt del integrador»; Claude «Fuera de la ronda»; 190 → 191 líneas
+OK cada botón del diálogo se anuncia con su nombre y el foco empieza en «Cancelar»
+OK Escape cierra el diálogo y la ronda queda igual
+OK el diálogo ofrece seguir solo sin quien falta capturar
+OK con dos investigadores, no se puede seguir sin uno
+OK sin quien no respondió, se preguntan las partes y la revisión de pares sigue con los demás
+OK sin una ronda abierta, no se puede seguir sin un investigador
+```
+
+## PART-075 · Consensus en el consejo
+
+Commits `70069c4` y `2c88b8f`. Con los dos, `cargo test -p nucleo --lib`: `290 passed; 0 failed; 4 ignored`. informe-pdf, 15 (main, 11); verificacion, 14.
+
+### AC 1 · no queda MiniMax
+
+```
+$ git grep -i -c minimax origin/main -- . ':!docs' ':!plans' ':!MASTER_PLAN.md'   → 74 líneas en 13 archivos
+$ git grep -i -c minimax HEAD                                                     → plans/PART75_PLAN.ai.md:1
+```
+
+Comprobaciones de la interfaz, en Windows: pruebaronda, 163 en main, 170 con las siete de PART-076 y 174 con las cuatro de PART-075; pruebainterfaz, 21, 12 y 25 antes y después; autoprueba, 7 y 7. Las 163 de antes siguen, dos con el nombre de Consensus en lugar del de MiniMax. El investigador que guarda archivos y al que se le traga el clic es la página falsa, ahora con el nombre de Consensus.
+
+### AC 2 · la selección guardada con uno que ya no existe
+
+```
+rojo:  ronda_el_lugar_de_un_investigador_que_ya_no_existe_lo_toma_el_primero_libre ... FAILED
+         left: ["chatgpt", "gemini", "claude", "grok", "mistral", "muse"]
+        right: ["chatgpt", "gemini", "claude", "grok", "mistral", "muse", "consensus"]
+verde: ... ok
+```
+
+### AC 3 · las citas de Consensus no dicen de quién son
+
+```
+rojo:  las_citas_de_un_investigador_a_su_propio_dominio_llegan_tapadas ... FAILED
+         left: Err("cuerpo anonimizado filtra identidad de proveedor por URL (1): https://consensus.app/papers/…")
+        right: Ok("Ver https://▮▮▮/papers/the-effect-of-x-on-y-smith/0a1b2c/ …")
+       un_nombre_que_es_una_palabra_comun_no_se_tapa_ni_bloquea_solo ... FAILED
+         left: Err("… por URL (1): https://pubmed.ncbi.nlm.nih.gov/?term=delphi+consensus+x")
+        right: Ok("https://pubmed.ncbi.nlm.nih.gov/?term=delphi+consensus+x")
+verde: ... ok. Los casos a) a c) están en ellas, y d) y e) en
+       los_enlaces_de_los_demas_investigadores_siguen_como_estaban ... ok
+```
+
+La revisión independiente encontró que un nombre pegado a un enlace tapado quedaba a la vista (S1). Corregido:
+
+```
+rojo:  lo_que_sigue_a_un_dominio_tapado_no_deja_pasar_un_nombre ... FAILED
+         left: Ok("https://▮▮▮/papers/a/1/—Claude")
+        right: Ok("https://▮▮▮/papers/a/1/—▮▮▮")
+verde: ... ok
+```
+
+Y un enlace a su página codificado dentro de otro no bloqueaba:
+
+```
+rojo:  un_nombre_que_es_una_palabra_comun_no_se_tapa_ni_bloquea_solo ... FAILED
+         https%3A%2F%2Fconsensus.app%2Fpapers   left: 0   right: 1
+verde: ... ok
+```
+
+Además, fuera del repo, 400.000 textos armados al azar con enlaces, nombres y signos (58.881 con un enlace a consensus.app): en ninguno quedó un nombre que `tapar` todavía pudiera tapar.
+
+### AC 4 · el PDF lleva el mismo texto
+
+```
+rojo:  el_pdf_de_una_revision_trae_el_mismo_texto_y_todas_las_marcas ... FAILED
+       distinto en Some(670): «…Autor    Año…» llegó «…AutorAño…»
+verde: ... ok
+```
+
+El cuerpo de la prueba tiene 116.255 caracteres y 110 marcas, con `#`, `$`, `*`, `<`, `@` y `▮`. En release: 89 ms la primera vez, 22 a 23 ms las siguientes, 334.298 bytes y 39 páginas (Linux, 4 núcleos). Fuera de la prueba se extrajo también con pdftotext (`-layout`) y con pypdf: el mismo texto sin contar espacios, y las 110 marcas enteras, cada una en su línea y en orden.
+
+La revisión independiente encontró que una línea larga sin espacios se salía de la hoja. Corregido con letra de ancho fijo:
+
+```
+rojo:  una_linea_sin_espacios_no_se_sale_de_la_hoja ... FAILED      (de 123 letras llegaban 118)
+verde: ... ok, con M, @, —, 10/, 1-, a.b/, espacio duro, %C3%A9, ▮ y É repetidos 120 veces
+```
+
+Límite conocido: un emoji o una letra china, japonesa o coreana no tiene dibujo en las fuentes de la app. Sale como un cuadro; pdftotext recupera casi todos (perdió 1 de 4 en la muestra) y pypdf, ninguno.
+En el lote 3, Consensus leyó ❌ y 漢字 de un PDF de la app, y perdió ✅, que pdftotext tampoco saca de ese archivo.
+
+### AC 5 · el límite de la página
+
+```
+rojo:  un_mensaje_que_pasa_el_limite_de_la_pagina_no_se_pega ... FAILED
+       el_aviso_dice_cuanto_acortar_la_pregunta_para_que_la_revision_quepa ... FAILED
+         left: []
+        right: ["Consensus admite 10.000 caracteres por mensaje. Con esta pregunta, su revisión de pares tendría 13.889: acorta la pregunta en 3.889 caracteres o, cuando llegue esa etapa, sigue sin Consensus."]
+       a_la_pagina_que_solo_recibe_pdf_el_archivo_le_llega_en_pdf ... FAILED
+       la_pagina_recibe_hasta_su_tope_y_sin_lo_que_rechaza ... FAILED
+         left: ["P1-1.png", "P2-1.webp", "P2-2.pdf", "P3-1.csv"]
+        right: ["P2-2.pdf"]
+verde: ... ok, las cuatro
+```
+
+Los 10.000 y 10.001 se cuentan en unidades UTF-16 y el texto de la prueba lleva un emoji, que cuenta dos. En la app (pruebaronda, corrida 7):
+
+```
+OK antes de pegar, el aviso dice en quién no cabrá la revisión de pares
+OK la pregunta que no cabe no se pega y los demás la reciben: … «Consensus admite 10.000 caracteres por mensaje y este tiene 10.001: no se pegó.»; 2 de 2 con la pregunta
+OK la revisión de pares que no cabe no se pega y los demás reciben la suya
+OK la revisión de pares llega en PDF a la página que solo recibe PDF
+```
+
+### AC 6 · en vivo: PARCIAL
+
+Lo midió el lote 3 el 2026-12-28, en Windows 10, con el perfil de prueba y las páginas reales de Consensus y de Claude. El ejecutable es el de la corrida 52259213507 (`e24789d`), con el motor en `83939d7` y un specs.json de prueba con los selectores medidos. Los conteos están en `bench/resultados/consensus-75.json` (sha256 `3e49b90b1f9a69a93c4795c47e0b59e2503f1276a7921b1e53825e8b86c88adc`), sin texto de respuestas. El título antes de ARCHIVO, el paso 8 y el AC 7 salen del informe de ese lote.
+
+| Paso del lote 3 | Qué dio |
+|---|---|
+| 3 · dónde está la respuesta | `main article .prose`, un nodo con una respuesta. Mientras responde hay alguna de cuatro señales: pasó en los 3 envíos, así que el fin se observa y no se deduce. |
+| 4 · la captura | Consensus: 2.634 caracteres, contra 2.603 en la página; 16 enlaces, 13 a consensus.app/papers y 3 a doi.org; una tabla, sin imágenes ni descargas. De 16 citas, ninguna trae título en su campo y 3 quedan sin autores ni año. En el texto para el otro investigador: 0 menciones a consensus.app, 13 enlaces con el dominio tapado y el título legible en la ruta, y 3 a doi.org. Claude: 1.675 caracteres. |
+| 5 · la revisión de pares | El arrastre de la app adjuntó el PDF en Consensus (20.883 bytes, con el sha256 del registro), y en Claude, el archivo. |
+| 6 · la captura de la revisión | Consensus: 4.231 caracteres; 7 líneas de hallazgo, 7 entraron y ninguna se descartó. La primera y la última marca son correctas, pero la línea ARCHIVO llegó segunda, después de un título, y la app avisó que no confirmó la lectura. Claude: sin captura. |
+| 7 · la lectura larga | Leyó el PDF hasta la última marca. Contó 120 y son 113. |
+| 8 · el ícono | Se distinguen los siete puntos en la barra de tareas, y «Acerca de» muestra el logo entero, en claro y en oscuro. |
+
+Lo que no se midió:
+
+- El selector con dos respuestas en un mismo chat. La app abre un chat nuevo para la revisión de pares, y un envío más salía de los límites del lote.
+- La revisión de pares de Claude: su página pausó el mensaje por sus medidas de seguridad.
+- Consensus con más de un PDF: se probó con uno. Su selector de archivos recibe de a uno, y la app los suelta todos en un mismo arrastre, hasta los 20 de la spec. Pasa cuando otra respuesta trae un PDF.
+- Una respuesta repartida en varios bloques `.prose`: la app toma el último.
+- Si Consensus pone siempre un título antes de ARCHIVO. Es una sola muestra.
+- La app con el motor en v0.1.1 sobre la página real. Esa versión también lee en Consensus el mensaje de la persona, que `83939d7` no leía. Su selector se midió como `main article .justify-end h2`; el tag lo escribe `:is(main article .justify-end) h2`, que encuentra lo mismo.
+
+Dos defectos quedan para un PR posterior (D128): la app busca la línea ARCHIVO solo en la primera línea con texto, y un panel sigue «Con problema» aunque el segundo pegado funcione.
+
+### AC 7 · la ronda del 2026-12-27: HECHO (D128)
+
+Lote 3, paso 9. Con una copia de esa ronda, la versión nueva abre en la revisión de pares y «Abandonar la ronda» vuelve a la pregunta. El origen se comparó con la copia al hacerla (47 archivos, iguales) y al terminar (0 distintos). El informe del lote no trae los sha256 que pide el AC.
+
+### Lote 4 · el motor en v0.1.1
+
+El tag apunta a `08a6ac1409fa2563f8635f6f13d9e60abd1a7d60` (`git ls-remote --tags`). Frente a `83939d7` solo cambian specs.json, en lo de Consensus, y una prueba. En Cargo.lock cambian solo las dos líneas del motor, vstd es la misma y las licencias no cambian.
+
+La página de prueba responde ahora como la real, con un `<article>` y la clase `prose`. En Chromium, con el guion de pruebaronda y la lectura del motor, dos respuestas seguidas. Resumen de la salida; el programa que lo corre quedó fuera del repo:
+
+```
+rojo (e24789d):  responder              main article .prose   0 nodos, texto ""
+                 responder_en_parrafos  main article .prose   0 nodos, texto ""
+verde:           responder              main article .prose   2 nodos, texto "Hola [1]"
+                 responder_en_parrafos  main article .prose   2 nodos, texto "uno\ndos"
+                 los demás investigadores, con .respuesta: igual antes y después
+```

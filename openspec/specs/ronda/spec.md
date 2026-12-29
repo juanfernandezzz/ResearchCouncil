@@ -129,8 +129,8 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 ## Invariantes
 
 ### RON-018 · Clases investigador y operador
-- Qué hace: cada proveedor trae en specs.json su «clase», «investigador» u «operador». Los siete Elegir de investigadores ofrecen solo los de clase investigador y los de integrador, verificadores y redactor solo los de clase operador; uno sin clase puede ir en cualquier lugar. Los investigadores por defecto son chatgpt, claude, gemini, grok, mistral, muse y minimax (MiniMax reemplaza a Perplexity, que pasa a operador) (PART-055).
-- Condición y resultado observable: con el teclado, el Elegir del investigador 1 no ofrece a DeepSeek y el del integrador no ofrece a ChatGPT; en la primera apertura MiniMax es el investigador 7.
+- Qué hace: cada proveedor trae en datos/proveedores.json su «clase», «investigador» u «operador». Los siete Elegir de investigadores ofrecen solo los de clase investigador y los de integrador, verificadores y redactor solo los de clase operador; uno sin clase puede ir en cualquier lugar. Los investigadores por defecto son chatgpt, gemini, claude, grok, mistral, muse y consensus. Si un investigador guardado ya no existe, su lugar lo toma el primero de los de defecto que no esté en uso (PART-055, PART-075).
+- Condición y resultado observable: con el teclado, el Elegir del investigador 1 no ofrece a DeepSeek y el del integrador no ofrece a ChatGPT; Consensus es el investigador 7 en la primera apertura y también con una selección guardada que nombra a un proveedor que ya no existe.
 - Fuente: crates/nucleo/src/datos.rs (ids_de_clase) ; crates/nucleo/src/ronda.rs (INVESTIGADORES_POR_DEFECTO) ; crates/app/src/interfaz.rs (ids_inv, ids_op)
 - Prueba: `ronda` y `datos` de crates/nucleo ; pruebainterfaz «con el teclado, cada Elegir recorre solo los de su clase» y «los siete Elegir…»
 - Plataforma: ambas
@@ -140,6 +140,13 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Condición y resultado observable: con «Ninguno», «Prompt pegado en GLM y Qwen. Revísalo y envíalo.» y tres paneles en el recorrido; con Perplexity, «Prompt pegado en GLM, Qwen y Perplexity. Revísalo y envíalo.» y cuatro.
 - Fuente: crates/nucleo/src/ronda.rs (RolesElegidos, verificadores, leer_roles_con, validar_consejo, guardar_con)
 - Prueba: `ronda_el_verificador_3_es_opcional_y_va_en_su_lugar` (crates/nucleo) ; pruebaronda «pegar en los tres verificadores» y el grupo «ronda con «Ninguno» de verificador 3»
+- Plataforma: ambas
+
+### RON-020 · Seguir sin un investigador (PART-076)
+- Qué hace: «Ronda…» → «Seguir sin un investigador…» saca a uno de los que falta capturar, en la investigación o en la revisión de pares, y la ronda sigue con los demás. Escribe un hecho «retiro» con la ronda, el proveedor, la etapa y la hora. Si ya había respondido, su respuesta sigue en la revisión de pares, en la integración y en el informe; solo deja de esperarse su revisión. Si no había respondido, queda fuera de todo. Los códigos P de la ronda no cambian. Nunca quedan menos de dos investigadores con respuesta.
+- Condición y resultado observable: con siete investigaciones y seis revisiones capturadas, seguir sin el séptimo deja el paso en «Pegar el prompt del integrador», y la tabla de hallazgos conserva los mismos P. Al cerrar y abrir la app, sigue fuera.
+- Fuente: ronda real del 2026-12-27, detenida porque un proveedor dejó de responder (D110, D113).
+- Prueba: automática — nucleo y pruebaronda.
 - Plataforma: ambas
 
 ### INV-RON-001 · Un rol nunca investiga
