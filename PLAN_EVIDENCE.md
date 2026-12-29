@@ -136,6 +136,7 @@ verde: ... ok, con M, @, —, 10/, 1-, a.b/, espacio duro, %C3%A9, ▮ y É repe
 ```
 
 Límite conocido: un emoji o una letra china, japonesa o coreana no tiene dibujo en las fuentes de la app. Sale como un cuadro; pdftotext recupera casi todos (perdió 1 de 4 en la muestra) y pypdf, ninguno.
+En el lote 3, Consensus leyó ❌ y 漢字 de un PDF de la app, y perdió ✅, que pdftotext tampoco saca de ese archivo.
 
 ### AC 5 · el límite de la página
 
@@ -160,6 +161,44 @@ OK la revisión de pares que no cabe no se pega y los demás reciben la suya
 OK la revisión de pares llega en PDF a la página que solo recibe PDF
 ```
 
-### AC 6 y 7
+### AC 6 · en vivo: PARCIAL
 
-En vivo, en el lote 3. Esta parte queda abierta hasta entonces.
+Lo midió el lote 3 el 2026-12-28, en Windows 10, con el perfil de prueba y las páginas reales de Consensus y de Claude. El ejecutable es el de la corrida 52259213507 (`e24789d`), con el motor en `83939d7` y un specs.json de prueba con los selectores medidos. Los conteos están en `bench/resultados/consensus-75.json` (sha256 `3e49b90b1f9a69a93c4795c47e0b59e2503f1276a7921b1e53825e8b86c88adc`), sin texto de respuestas. El título antes de ARCHIVO, el paso 8 y el AC 7 salen del informe de ese lote.
+
+| Paso del lote 3 | Qué dio |
+|---|---|
+| 3 · dónde está la respuesta | `main article .prose`, un nodo con una respuesta. Mientras responde hay alguna de cuatro señales: pasó en los 3 envíos, así que el fin se observa y no se deduce. |
+| 4 · la captura | Consensus: 2.634 caracteres, contra 2.603 en la página; 16 enlaces, 13 a consensus.app/papers y 3 a doi.org; una tabla, sin imágenes ni descargas. De 16 citas, ninguna trae título en su campo y 3 quedan sin autores ni año. En el texto para el otro investigador: 0 menciones a consensus.app, 13 enlaces con el dominio tapado y el título legible en la ruta, y 3 a doi.org. Claude: 1.675 caracteres. |
+| 5 · la revisión de pares | El arrastre de la app adjuntó el PDF en Consensus (20.883 bytes, con el sha256 del registro), y en Claude, el archivo. |
+| 6 · la captura de la revisión | Consensus: 4.231 caracteres; 7 líneas de hallazgo, 7 entraron y ninguna se descartó. La primera y la última marca son correctas, pero la línea ARCHIVO llegó segunda, después de un título, y la app avisó que no confirmó la lectura. Claude: sin captura. |
+| 7 · la lectura larga | Leyó el PDF hasta la última marca. Contó 120 y son 113. |
+| 8 · el ícono | Se distinguen los siete puntos en la barra de tareas, y «Acerca de» muestra el logo entero, en claro y en oscuro. |
+
+Lo que no se midió:
+
+- El selector con dos respuestas en un mismo chat. La app abre un chat nuevo para la revisión de pares, y un envío más salía de los límites del lote.
+- La revisión de pares de Claude: su página pausó el mensaje por sus medidas de seguridad.
+- Consensus con más de un PDF: se probó con uno. Su selector de archivos recibe de a uno, y la app los suelta todos en un mismo arrastre, hasta los 20 de la spec. Pasa cuando otra respuesta trae un PDF.
+- Una respuesta repartida en varios bloques `.prose`: la app toma el último.
+- Si Consensus pone siempre un título antes de ARCHIVO. Es una sola muestra.
+- La app con el motor en v0.1.1 sobre la página real. Esa versión también lee en Consensus el mensaje de la persona, que `83939d7` no leía. Su selector se midió como `main article .justify-end h2`; el tag lo escribe `:is(main article .justify-end) h2`, que encuentra lo mismo.
+
+Dos defectos quedan para un PR posterior (D128): la app busca la línea ARCHIVO solo en la primera línea con texto, y un panel sigue «Con problema» aunque el segundo pegado funcione.
+
+### AC 7 · la ronda del 2026-12-27: HECHO (D128)
+
+Lote 3, paso 9. Con una copia de esa ronda, la versión nueva abre en la revisión de pares y «Abandonar la ronda» vuelve a la pregunta. El origen se comparó con la copia al hacerla (47 archivos, iguales) y al terminar (0 distintos). El informe del lote no trae los sha256 que pide el AC.
+
+### Lote 4 · el motor en v0.1.1
+
+El tag apunta a `08a6ac1409fa2563f8635f6f13d9e60abd1a7d60` (`git ls-remote --tags`). Frente a `83939d7` solo cambian specs.json, en lo de Consensus, y una prueba. En Cargo.lock cambian solo las dos líneas del motor, vstd es la misma y las licencias no cambian.
+
+La página de prueba responde ahora como la real, con un `<article>` y la clase `prose`. En Chromium, con el guion de pruebaronda y la lectura del motor, dos respuestas seguidas. Resumen de la salida; el programa que lo corre quedó fuera del repo:
+
+```
+rojo (e24789d):  responder              main article .prose   0 nodos, texto ""
+                 responder_en_parrafos  main article .prose   0 nodos, texto ""
+verde:           responder              main article .prose   2 nodos, texto "Hola [1]"
+                 responder_en_parrafos  main article .prose   2 nodos, texto "uno\ndos"
+                 los demás investigadores, con .respuesta: igual antes y después
+```

@@ -1,0 +1,158 @@
+{
+  "lote": 3,
+  "parte": "PART-075",
+  "fecha": "2026-12-28",
+  "ejecutable_sha256": "d02ac90ebee9bcb7fc14e57351d6899d34730ae8a2ac6c405992223d942b307e",
+  "corrida_ci": 52259213507,
+  "motor": "83939d7718e0cdce6b7ecddb298a7e01a44964fe",
+  "donde": "Windows 10, perfil de prueba, lectura por CDP",
+  "selectores": {
+    "composer_chat_nuevo": "textarea[data-testid=\"new-thread-input\"]",
+    "composer_chat_con_respuesta": "textarea[data-testid=\"ask-followup-expanded-input\"]",
+    "submit": "button[data-testid=\"search-button\"]",
+    "assistantMessage": {
+      "selector": "main article .prose",
+      "pick": "last",
+      "nodos_con_una_respuesta": 1,
+      "nodos_con_dos_respuestas": null,
+      "motivo": "no medido: la app abre un chat nuevo para la revision de pares y los limites no incluyen un envio mas"
+    },
+    "userMessage": {
+      "selector": "main article .justify-end h2",
+      "pick": "first",
+      "nodos_con_una_respuesta": 1
+    },
+    "completion": {
+      "kind": "element-gone",
+      "selector": "main [data-testid=\"streaming\"], main [data-testid^=\"meter-bar-\"][data-testid$=\"-loading\"], main .text-shimmer-base, main article svg.animate-spin",
+      "quiescenceMs": 3000,
+      "envios_en_que_se_vio": 3
+    },
+    "adjunto_ficha": "[data-test-id=\"search-input-box\"] button[data-testid=\"tag-dismiss\"]"
+  },
+  "generacion_s_desde_que_empieza_la_vigilancia": {
+    "pregunta": {
+      "envio": 10.8,
+      "text_shimmer": [
+        11.6,
+        35.5
+      ],
+      "svg_animate_spin": [
+        29.2,
+        38.6
+      ],
+      "streaming": [
+        30.5,
+        38.6
+      ],
+      "medidor_cargando": [
+        32.7,
+        40.3
+      ],
+      "texto_estable": 41.1
+    },
+    "lectura_larga": {
+      "text_shimmer": [
+        1.5,
+        10.1
+      ],
+      "streaming": [
+        8.9,
+        10.7
+      ],
+      "boton_de_dictado_de_vuelta": 10.7
+    },
+    "revision_de_pares": {
+      "text_shimmer": [
+        5.1,
+        67.1
+      ],
+      "streaming": [
+        61.7,
+        64.2
+      ],
+      "boton_de_dictado_de_vuelta": 67.4
+    },
+    "convencion": "[primera vez que se ve, primera muestra en que ya no esta]"
+  },
+  "pregunta_T75_6": {
+    "consensus": {
+      "caracteres_capturados": 2634,
+      "caracteres_en_pagina": 2603,
+      "enlaces": 16,
+      "enlaces_distintos": 9,
+      "por_forma": {
+        "consensus.app/papers/<titulo>/<id>/": 13,
+        "doi.org/<doi>": 3
+      },
+      "imagenes": 0,
+      "descargas": 0,
+      "tablas": 1,
+      "citas": 16,
+      "citas_sin_campo_titulo": 16,
+      "citas_sin_autores_y_ano": 3
+    },
+    "claude": {
+      "caracteres_capturados": 1675
+    }
+  },
+  "citas_en_el_texto_para_el_otro_investigador": {
+    "fuentes": 16,
+    "dominio_tapado_con_titulo_legible_en_la_ruta": 13,
+    "doi": 3,
+    "menciones_a_consensus_app": 0
+  },
+  "revision_de_pares": {
+    "consensus": {
+      "pdf_adjunto_por_el_arrastre_de_la_app": true,
+      "bytes_pdf": 20883,
+      "sha256_pdf_coincide_con_el_registro": true,
+      "caracteres_pegados": 6055,
+      "caracteres_capturados": 4231,
+      "caracteres_en_pagina": 4271,
+      "linea_ARCHIVO": {
+        "esta": true,
+        "posicion": 2,
+        "primera_marca_correcta": true,
+        "ultima_marca_correcta": true,
+        "la_app_la_acepta": false
+      },
+      "lineas_de_hallazgo": 7,
+      "hallazgos_que_entraron": 7,
+      "lineas_descartadas": 0
+    },
+    "claude": {
+      "archivo_adjunto": true,
+      "resultado": "en pausa por las medidas de seguridad del proveedor",
+      "capturado": false
+    }
+  },
+  "lectura_larga": {
+    "marcas_en_el_pdf": 113,
+    "primera_correcta": true,
+    "ultima_correcta": true,
+    "total_que_dijo": 120,
+    "signos": {
+      "U+2705": false,
+      "U+274C": true,
+      "U+6F22": true,
+      "U+5B57": true
+    },
+    "nota": "pdftotext 4.00 tampoco extrae U+2705 de ese PDF"
+  },
+  "adjuntos": {
+    "input_file_en_el_DOM_antes_de_abrir_el_menu": 0,
+    "acepta": ".pdf,application/pdf",
+    "varios_a_la_vez": false,
+    "la_ficha_muestra_el_nombre_del_archivo_al_terminar": false
+  },
+  "cuota": {
+    "consensus": "sin contador; solo el boton Upgrade; esfuerzo Standard",
+    "claude": "78% del limite semanal"
+  },
+  "envios": {
+    "consensus": 3,
+    "claude": 2,
+    "repetidos": 0
+  }
+}

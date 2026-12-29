@@ -173,11 +173,11 @@ async fn con_el_boton(i: &Interfaz, etapa: &str, si: bool) -> (bool, String) {
     (bien, visto)
 }
 
-/// Lo que hace el proveedor: responder y terminar. `data-por-medir` es el selector provisional de Consensus en la spec
-/// del motor (PART-075): cambia con ella.
+/// Lo que hace el proveedor: responder y terminar. El <article> y la clase `prose` son los de la página de Consensus
+/// (PART-075): sin ellos, su selector medido no encuentra la respuesta.
 async fn responder(i: &Interfaz, id: &str, texto: &str) -> Result<String, String> {
     let js = format!(
-        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta'; r.dataset.porMedir = ''; r.textContent = {}; document.getElementById('chat').append(r); document.getElementById('detener')?.remove(); return 'ok'; }})()",
+        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta prose'; r.textContent = {}; const a = document.createElement('article'); a.append(r); document.getElementById('chat').append(a); document.getElementById('detener')?.remove(); return 'ok'; }})()",
         cadena_js(texto)
     );
     en(i, id, &js).await
@@ -2286,7 +2286,7 @@ async fn responder_en_parrafos(i: &Interfaz, id: &str, lineas: &[&str]) -> Resul
     let mut b = Vec::new();
     json::write(&lista, &mut b);
     let js = format!(
-        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta'; r.dataset.porMedir = ''; for (const l of {}) {{ const p = document.createElement('p'); p.textContent = l; r.append(p); }} document.getElementById('chat').append(r); document.getElementById('detener')?.remove(); return 'ok'; }})()",
+        "(() => {{ const r = document.createElement('div'); r.className = 'respuesta prose'; for (const l of {}) {{ const p = document.createElement('p'); p.textContent = l; r.append(p); }} const a = document.createElement('article'); a.append(r); document.getElementById('chat').append(a); document.getElementById('detener')?.remove(); return 'ok'; }})()",
         String::from_utf8_lossy(&b)
     );
     en(i, id, &js).await

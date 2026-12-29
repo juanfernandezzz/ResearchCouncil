@@ -1958,9 +1958,9 @@ impl Interfaz {
             } else {
                 ""
             };
-            // PART-075: el selector provisional de Consensus en la spec del motor, hasta que se mida en su página.
+            // PART-075: el selector medido en la página de Consensus, el mismo de la spec del motor.
             let base = if id == "consensus" {
-                SPEC_DE_LA_PRUEBA.replacen(".respuesta", "[data-por-medir]", 1)
+                SPEC_DE_LA_PRUEBA.replacen(".respuesta", "main article .prose", 1)
             } else {
                 SPEC_DE_LA_PRUEBA.to_string()
             };
