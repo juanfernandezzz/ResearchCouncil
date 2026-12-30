@@ -2,5 +2,5 @@
 <rect x="24" y="24" width="464" height="464" rx="116" fill="#0D0F10" stroke="#2E3336" stroke-width="8"/>
 <circle cx="256" cy="256" r="142" fill="none" stroke="#FFFFFF" stroke-opacity=".3" stroke-width="10"/>
 <g fill="#FFFFFF"><circle cx="256" cy="114" r="20"/><circle cx="367" cy="167.5" r="20"/><circle cx="394.4" cy="287.6" r="20"/><circle cx="317.6" cy="383.9" r="20"/><circle cx="194.4" cy="383.9" r="20"/><circle cx="117.6" cy="287.6" r="20"/><circle cx="145" cy="167.5" r="20"/></g>
-<circle cx="256" cy="256" r="40" fill="#00FFFF"/>
+<path d="M164 256Q256 160 348 256Q256 352 164 256Z" fill="#00FFFF"/><circle cx="256" cy="256" r="33" fill="#0D0F10"/><circle cx="267" cy="245" r="9" fill="#FFFFFF"/>
 </svg>
