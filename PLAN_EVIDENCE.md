@@ -216,7 +216,7 @@ sin_la_huella_publicada_no_se_baja_nada ... FAILED
 un_instalador_que_no_es_el_publicado_se_borra ... FAILED
 ```
 
-Verde: nucleo, las 7 de `actualizacion`; verificacion, `17 passed; 0 failed; 1 ignored`. AC 1 a 3: esas pruebas, con un servidor local. AC 4: `la_actualizacion_sale_de_este_repo`, en el CI. Sin comprobar hasta la próxima publicación: una actualización real de punta a punta.
+Verde: nucleo, las 7 de `actualizacion`; verificacion, `17 passed; 0 failed; 1 ignored`. AC 1 a 3: esas pruebas, con un servidor local. AC 4: `la_actualizacion_sale_de_este_repo ... ok`, en el CI de `45b8133` (`rapido`). Sin comprobar hasta la próxima publicación: una actualización real de punta a punta.
 
 ## PART-079 · informe más rápido
 
@@ -255,6 +255,12 @@ respaldo_no_sigue_enlaces ... FAILED      left: Ok(Respaldo { … copiados: 0, f
 
 El segundo lo encontró la revisión independiente: para saber si había algo que copiar, se miraba dentro de un enlace.
 
-Verde: `7 passed; 0 failed`. AC 1 a 4: esas pruebas. AC 5: pruebaronda, en el CI. El selector de carpetas de Windows no lo recorre ninguna prueba: queda para el PC.
+Verde: `7 passed; 0 failed`. AC 1 a 4: esas pruebas. AC 5: pruebaronda, en el CI de `45b8133`, `Resultado: 175/175`. Antes falló dos veces, por la prueba y no por la app: buscaba el botón sin llevarlo a la vista, y corría antes de la primera ronda, cuando la app dice bien que no hay nada que respaldar.
+
+```
+OK el respaldo lleva las investigaciones y no las sesiones: … Tab hasta «Respaldar investigaciones»; «Respaldo listo: 106 archivos en …pruebaronda.respaldo\ResearchCouncil - respaldo 2026-12-31 223053. No lleva las sesiones de tus cuentas.»; ["archivos", "conversaciones", "informes", "redactor", "revisiones-pares"]
+```
+
+El selector de carpetas de Windows no lo recorre ninguna prueba: queda para el PC.
 
 Las tres partes: nucleo, sin privilegios de administrador, `301 passed; 0 failed; 4 ignored`.
