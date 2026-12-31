@@ -163,9 +163,15 @@ async fn con_el_boton(i: &Interfaz, etapa: &str, si: bool) -> (bool, String) {
         && texto.contains(". La app pulsa enviar solo donde el texto sigue tal como lo pegó.\n\n")
         && texto.ends_with("¿Está activado lo necesario en cada panel?")
         && ui.get_dialogo_aceptar_texto() == "Sí, enviar"
-        && ui.get_dialogo_cancelar_texto() == "No, todavía no";
+        && ui.get_dialogo_cancelar_texto() == "No, todavía no"
+        // INF-020: la casilla de la búsqueda, solo donde la etapa la pide, y siempre sin marcar al abrir.
+        && ui.get_dialogo_casilla_texto().is_empty()
+            == ["integracion", "redaccion"].contains(&etapa)
+        && !ui.get_dialogo_casilla();
     let visto = format!("«{}» «{texto}»", ui.get_dialogo_titulo());
     if si {
+        // Se marca en una sola etapa: el registro distingue lo declarado de lo que no se dijo.
+        ui.set_dialogo_casilla(etapa == "revision-pares");
         ui.invoke_dialogo_aceptar();
     } else {
         ui.invoke_dialogo_cancelar();
@@ -1529,6 +1535,52 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         &format!("\"{dicho}\"; hechos {avisos:?}"),
     );
 
+    // CAP-020: capturar con la página escribiendo lo dice, lo anota y lo deja en la cabecera; recapturar lo quita.
+    en(
+        i,
+        "claude",
+        "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()",
+    )
+    .await?;
+    let visible = i
+        .ronda
+        .borrow()
+        .as_ref()
+        .and_then(|r| r.visible.borrow().clone());
+    i.seleccionar("claude");
+    i.capturar(vec!["claude".into()]).await;
+    let a_medias = resultado();
+    let en_cabecera = || {
+        ui.get_cabecera_problema()
+            .starts_with("Se capturó mientras la página seguía escribiendo")
+    };
+    let avisa = hasta(10, en_cabecera).await;
+    let h = hechos(i).await;
+    let anotado = de_tipo(&h, "aviso-captura")
+        .last()
+        .is_some_and(|x| x.valor("escribiendo") == &Value::Bool(true));
+    en(
+        i,
+        "claude",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    i.capturar(vec!["claude".into()]).await;
+    let limpia = resultado();
+    let se_quita = hasta(10, || !en_cabecera()).await;
+    if let Some(v) = visible {
+        i.seleccionar(&v);
+    }
+    a.anotar(
+        a_medias.contains("La página de Claude seguía escribiendo cuando se capturó.")
+            && avisa
+            && anotado
+            && !limpia.contains("seguía escribiendo")
+            && se_quita,
+        "capturar a medio escribir se avisa hasta recapturar",
+        &format!("\"{a_medias}\"; cabecera {avisa}; hecho {anotado}; después \"{limpia}\", cabecera limpia {se_quita}"),
+    );
+
     // PART-036 (A2): un panel cuya página no responde a la sonda no traba la captura. La página de muse se queda
     // ocupada 5 s justo cuando la sonda mira el enlace de descarga (lo único que pagina.js nunca pregunta).
     en(
@@ -1807,7 +1859,27 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         ),
     );
     ui.invoke_dialogo_aceptar();
-    hasta(240, || resultado().starts_with("Revisión de pares pegada")).await;
+    // ESC-021: las siete páginas empiezan a abrir su conversación nueva sin esperar a que se pegue en las anteriores.
+    let t_pegar = Instant::now();
+    let terminado = || resultado().starts_with("Revisión de pares pegada");
+    let empezaron = || {
+        POOL.iter()
+            .zip(&nav_antes)
+            .filter(|(id, antes)| i.panel_de(id).map_or(0, |p| p.navigations()) > **antes)
+            .count()
+    };
+    hasta(240, || empezaron() == POOL.len() || terminado()).await;
+    let (al_empezar, en) = (resultado(), t_pegar.elapsed().as_millis());
+    hasta(240, terminado).await;
+    a.anotar(
+        empezaron() == POOL.len() && al_empezar.starts_with("Pegando la revisión de pares: 1 de 7"),
+        "las conversaciones nuevas se abren a la vez",
+        &format!(
+            "las {} empezaron a los {en} ms, con «{al_empezar}»; todo pegado en {} ms",
+            empezaron(),
+            t_pegar.elapsed().as_millis()
+        ),
+    );
     // PART-058 (AC5): los P los baraja la ronda; el sello dice el de cada uno.
     let cods = codigos(i).await;
     let zip = format!(
@@ -2043,6 +2115,28 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
             "{visto}; «{}»; compositores vacíos {vacios}; envío de 7 en {ms} ms",
             resultado()
         ),
+    );
+    let h = hechos(i).await;
+    let mut declarados: Vec<(String, String)> = de_la_ronda(&h, "condicion-herramientas", &ronda)
+        .into_iter()
+        .filter(|x| x.valor("busquedaWebActivada") == &Value::Bool(true))
+        .map(|x| {
+            (
+                texto_de(x, "etapa").unwrap_or_default(),
+                texto_de(x, "proveedorId").unwrap_or_default(),
+            )
+        })
+        .collect();
+    declarados.sort();
+    let mut esperados: Vec<(String, String)> = POOL
+        .iter()
+        .map(|id| ("revision-pares".to_string(), id.to_string()))
+        .collect();
+    esperados.sort();
+    a.anotar(
+        declarados == esperados,
+        "la búsqueda web marcada al enviar queda en el registro, y la no marcada no",
+        &format!("{declarados:?}"),
     );
     // PART-027 (D6): el control de lectura del investigador, en vivo. Tres investigadores devuelven la primera línea
     // ARCHIVO con las marcas correctas, con otras y sin la línea; cada uno se captura solo y su cabecera

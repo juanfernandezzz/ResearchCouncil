@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -3127,11 +3128,48 @@ impl Interfaz {
         );
     }
 
-    /// De a un panel por vez y con ese panel al frente (la única forma medida con textos largos).
+    /// ESC-021: empieza a la vez la conversación nueva de cada panel; el pegado sigue de a uno y espera solo la del suyo.
+    /// Cada tarea da el error de su panel, o None si quedó abierta y vacía.
+    fn abrir_a_la_vez(&self, r: &Rc<Ronda>, ids: &[String], roles: bool) -> Vec<ConversacionNueva> {
+        let Some(x) = self.yo().upgrade() else {
+            return Vec::new();
+        };
+        let t0 = Instant::now();
+        ids.iter()
+            .map(|id| -> ConversacionNueva {
+                let (x, r, id) = (x.clone(), r.clone(), id.clone());
+                let tarea = slint::spawn_local(async move {
+                    let error = if roles && !x.mostrar_rol(&r, &id, false).await {
+                        Some("la página no se pudo abrir".to_string())
+                    } else if !roles && r.web.chat_is_empty(&id).await == Ok(Some(true)) {
+                        // Si ya está vacía no se recarga: recargar restaura borradores y una página pesada tarda en volver.
+                        None
+                    } else {
+                        x.abrir_chat_nuevo(&r, &id).await
+                    };
+                    crate::diagnostico::evento("conversacion-nueva", || {
+                        vec![
+                            ("panel", J::t(id)),
+                            ("ok", J::B(error.is_none())),
+                            ("ms", J::N(t0.elapsed().as_millis() as i64)),
+                        ]
+                    });
+                    error
+                });
+                match tarea {
+                    Ok(t) => Box::pin(t),
+                    Err(e) => Box::pin(std::future::ready(Some(e.to_string()))),
+                }
+            })
+            .collect()
+    }
+
+    /// El pegado, de a un panel por vez y con ese panel al frente (la única forma medida con textos largos).
     async fn pegar_revisiones_pares(&self, r: &Rc<Ronda>, ids: Vec<String>, por_texto: bool) {
         let n = ids.len();
         let mut ok = 0;
-        for (i, id) in ids.iter().enumerate() {
+        let abriendo = self.abrir_a_la_vez(r, &ids, false);
+        for (i, (id, abierta)) in ids.iter().zip(abriendo).enumerate() {
             self.resultado(
                 &format!(
                     "Pegando la revisión de pares: {} de {n} ({})…",
@@ -3141,7 +3179,12 @@ impl Interfaz {
                 false,
             );
             self.seleccionar(id);
-            match self.pegar_revision_pares(r, id, por_texto, false).await {
+            // `pegar_revision_pares` vuelve a mirar si está vacía justo antes de pegar.
+            let error = match abierta.await {
+                None => self.pegar_revision_pares(r, id, por_texto, false).await,
+                e => e,
+            };
+            match error {
                 None => {
                     r.falla_revision_pares.borrow_mut().remove(id);
                     ok += 1;
@@ -3653,16 +3696,16 @@ impl Interfaz {
 
     fn mostrar_roles(&self, r: &Rc<Ronda>, al_frente: bool) {
         let Some(x) = self.yo().upgrade() else { return };
-        let r = r.clone();
-        let _ = slint::spawn_local(async move {
-            // Desde el botón del menú el primero queda al frente: sin eso parece no hacer nada (D49.3). Al entrar en
-            // la segunda parte no se cambia lo que ya estaba a la vista.
-            for (n, id) in r.roles_de_la_ronda().iter().enumerate() {
-                if x.sigue_en(&r, id) {
-                    x.mostrar_rol(&r, id, al_frente && n == 0).await;
+        // Desde el botón del menú el primero queda al frente: sin eso parece no hacer nada (D49.3). Al entrar en la
+        // segunda parte no se cambia lo que ya estaba a la vista. ESC-021: las páginas cargan a la vez.
+        for (n, id) in r.roles_de_la_ronda().into_iter().enumerate() {
+            let (x, r) = (x.clone(), r.clone());
+            let _ = slint::spawn_local(async move {
+                if x.sigue_en(&r, &id) {
+                    x.mostrar_rol(&r, &id, al_frente && n == 0).await;
                 }
-            }
-        });
+            });
+        }
     }
 
     fn sacar_roles(&self, r: &Ronda) {
@@ -3815,15 +3858,20 @@ impl Interfaz {
         repetir: bool,
     ) {
         let mut fallo = false;
-        for id in &ids {
+        let mut abriendo = self.abrir_a_la_vez(r, &ids, true).into_iter();
+        for (id, abierta) in ids.iter().zip(abriendo.by_ref()) {
             let nombre = provider_name(id);
             self.resultado(&format!("Pegando el prompt en {nombre}…"), false);
             self.refrescar();
-            let mut error = if self.mostrar_rol(r, id, true).await {
-                self.abrir_chat_nuevo(r, id).await
-            } else {
-                Some("la página no se pudo abrir".into())
-            };
+            let mut error = abierta.await;
+            // De un panel que ya no es de esta ronda, `seleccionar` abriría otra vez la página.
+            if self.sigue_en(r, id) {
+                self.seleccionar(id);
+            }
+            // Mientras se pegaba en los otros pudo dejar de estar vacía.
+            if error.is_none() && r.web.chat_is_empty(id).await != Ok(Some(true)) {
+                error = self.abrir_chat_nuevo(r, id).await;
+            }
             if error.is_none() {
                 let ruta = archivo
                     .as_ref()
@@ -3851,6 +3899,10 @@ impl Interfaz {
                     r.falla_rol.borrow_mut().insert(id.clone(), e);
                     // Al volver a pegar, un panel que falla no detiene a los demás.
                     if !repetir {
+                        // La acción no se suelta con páginas todavía abriéndose: otro pegado las pisaría.
+                        for otra in abriendo {
+                            otra.await;
+                        }
                         return;
                     }
                     fallo = true;
@@ -5169,6 +5221,9 @@ pub(crate) fn confirmacion_de_envio(etapa: &str) -> Option<(&'static str, &'stat
         _ => return None,
     })
 }
+
+/// ESC-021: una conversación que se está abriendo. Su error, o None si quedó abierta y vacía.
+type ConversacionNueva = Pin<Box<dyn Future<Output = Option<String>>>>;
 
 /// INF-020: la casilla opcional de la confirmación. Lo que se marca queda en el registro como dicho por la persona.
 const CASILLA_BUSQUEDA: &str =
