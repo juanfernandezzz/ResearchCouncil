@@ -2963,9 +2963,15 @@ impl Interfaz {
         for id in std::iter::once(&sale).chain(&entra) {
             r.falla_rol.borrow_mut().remove(id);
             r.falla_envio.borrow_mut().remove(id);
-            r.web.forget(id);
+            // En la revisión de pares, lo pegado en un investigador sigue siendo suyo.
+            if r.investigadores_cerrados.get() || !r.investigadores.contains(id) {
+                r.web.forget(id);
+            }
         }
-        let estaba = r.roles_mostrados.borrow().contains(&sale);
+        // En la segunda parte se muestra siempre: las páginas de los puestos se abren de a una y la de quien sale puede
+        // no haber llegado.
+        let a_la_vista =
+            r.investigadores_cerrados.get() || r.roles_mostrados.borrow().contains(&sale);
         if !r.roles_de_la_ronda().contains(&sale) {
             r.roles_mostrados.borrow_mut().retain(|x| *x != sale);
             // Su página se cierra si ya no hace nada en esta parte de la ronda.
@@ -2979,7 +2985,7 @@ impl Interfaz {
         }
         self.armar_filas(r);
         self.ubicar_ronda();
-        if let Some(id) = entra.filter(|_| estaba) {
+        if let Some(id) = entra.filter(|_| a_la_vista) {
             self.mostrar_rol(r, &id, true).await;
         }
         self.resultado(&dicho, false);
@@ -3523,6 +3529,12 @@ impl Interfaz {
                     r.falla_al_abrir.borrow_mut().insert(id.into(), e);
                 }
             }
+            // Mientras cargaba se pudo aplicar otro consejo o reemplazarlo: esa página ya no va.
+            if !self.sigue_en(r, id) {
+                r.web.close(id);
+                r.falla_al_abrir.borrow_mut().remove(id);
+                return false;
+            }
         }
         if !r.roles_mostrados.borrow().iter().any(|x| x == id) {
             r.roles_mostrados.borrow_mut().push(id.into());
@@ -3534,6 +3546,15 @@ impl Interfaz {
             self.refrescar();
         }
         r.web.panel(id).is_some()
+    }
+
+    /// Si `r` es la Ronda de la ventana y ese panel todavía es suyo.
+    fn sigue_en(&self, r: &Rc<Ronda>, id: &str) -> bool {
+        self.es_la_ronda(r)
+            && r.roles_de_la_ronda()
+                .iter()
+                .chain(&r.en_la_vista())
+                .any(|x| x == id)
     }
 
     /// Una página nueva para ese panel, con su URL cargada.
@@ -3553,7 +3574,9 @@ impl Interfaz {
             // Desde el botón del menú el primero queda al frente: sin eso parece no hacer nada (D49.3). Al entrar en
             // la segunda parte no se cambia lo que ya estaba a la vista.
             for (n, id) in r.roles_de_la_ronda().iter().enumerate() {
-                x.mostrar_rol(&r, id, al_frente && n == 0).await;
+                if x.sigue_en(&r, id) {
+                    x.mostrar_rol(&r, id, al_frente && n == 0).await;
+                }
             }
         });
     }

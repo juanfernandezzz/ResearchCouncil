@@ -235,6 +235,17 @@ informe-pdf   test result: ok. 15 passed
 verificacion  test result: ok. 14 passed; 1 ignored
 ```
 
+De la revisión independiente salieron cinco correcciones. La primera, con su prueba en rojo antes de corregir (`reemplazar_a_un_verificador_no_vuelve_a_pegar_en_el_otro`: el verificador que ya tenía el prompt daba «por-pegar») y en verde después. Con ella nucleo pasa 302. Las otras tres están en la interfaz y sin prueba propia: reemplazar mientras cargan las páginas de los puestos, aplicar otro consejo durante esa carga y no olvidar lo pegado en un investigador que toma un puesto. La quinta, `pruebainterfaz` en su fase 3, se vio en rojo en el CI:
+
+```
+FALLA el cambio se aplica al reabrir: filas [chatgpt,gemini,claude,grok,mistral,muse,kimi,qwen,deepseek]
+FALLA el orden arrastrado vale al reabrir: chatgpt,gemini,claude,grok,mistral,muse
+```
+
+La prueba esperaba la regla anterior. Ahora abandona la ronda y comprueba que el consejo se aplica en ese momento, sin reabrir.
+
+Las demás comprobaciones: `cargo fmt --check` sin diferencias; clippy de la app para Windows sin avisos; clippy de nucleo en Linux con un aviso anterior a este lote (`i64::from(tm.gmtoff)`, que el CI no ve); `check_names.pl`: 0 places with the former name.
+
 AC 6 de PART-081: buscar la última ronda y su paso, en release, mediana de 15, con copias de una conversación de 182 KB. Es una máquina de la nube, no la de Juan.
 
 | Conversaciones | `ef18085` | esta rama |

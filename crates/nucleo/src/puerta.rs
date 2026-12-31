@@ -3322,16 +3322,22 @@ fn es_de(h: &Hecho, tipo: &str, ronda: &Text) -> bool {
     h.tipo() == tipo && h.texto("rondaId") == Some(ronda)
 }
 
-/// RON-022: ese verificador entró en lugar de otro y en su panel todavía no se pegó el prompt.
-fn entro_sin_pegar(hechos: &[Hecho], ronda: &Text, verificador: &str) -> bool {
-    let ultimo = |tipo: &str, campo: &str, (otro, valor): (&str, &str)| {
-        let es = |h: &Hecho, campo, valor| h.texto(campo).and_then(Text::as_str) == Some(valor);
-        hechos
-            .iter()
-            .rposition(|h| es_de(h, tipo, ronda) && es(h, campo, verificador) && es(h, otro, valor))
+/// RON-022: si en esta ronda se reemplazó a un verificador, si ese tiene el prompt, según el registro: a quien ya lo
+/// tenía no se le pega otra vez porque entró otro. None si no hubo reemplazo.
+fn pegado_tras_reemplazo(hechos: &[Hecho], ronda: &Text, verificador: &str) -> Option<bool> {
+    let es = |h: &Hecho, tipo: &str, campo: &str, valor: &str| {
+        es_de(h, tipo, ronda) && h.texto(campo).and_then(Text::as_str) == Some(valor)
     };
-    ultimo("reemplazo", "entra", ("puesto", "verificador"))
-        > ultimo("pegado", "proveedorId", ("etapa", "verificacion"))
+    let de_verificador = |h: &Hecho| es(h, "reemplazo", "puesto", "verificador");
+    hechos.iter().any(de_verificador).then(|| {
+        let entro = hechos
+            .iter()
+            .rposition(|h| de_verificador(h) && es(h, "reemplazo", "entra", verificador));
+        let pegado = hechos.iter().rposition(|h| {
+            es(h, "pegado", "etapa", "verificacion") && es(h, "pegado", "proveedorId", verificador)
+        });
+        pegado > entro
+    })
 }
 
 fn sin_formato_de_verificacion(l: &Lectura) -> io::Result<Option<&'static str>> {
@@ -4289,6 +4295,11 @@ impl Puerta {
             }))
     }
 
+    fn verificador_con_prompt(&self, hechos: &[Hecho], ronda: &Text, verificador: &str) -> bool {
+        pegado_tras_reemplazo(hechos, ronda, verificador)
+            .unwrap_or(self.prompt_verificador.is_some())
+    }
+
     /// PART-032 (D52.3): «Volver a pegar» parte de cero: la Puerta olvida el prompt pegado de ese panel (o de
     /// todos los de la etapa, sin `proveedor`). En la verificación el prompt es uno para los dos.
     pub fn olvidar_pegado(&mut self, etapa: &str, proveedor: Option<&str>) {
@@ -4482,10 +4493,9 @@ impl Puerta {
                     "Capturar el informe del integrador",
                 ),
                 "verificacion"
-                    if self.prompt_verificador.is_none()
-                        || self.roles.verificadores().iter().any(|v| {
-                            entro_sin_pegar(hechos, &Text::from(ronda_id.as_str()), v)
-                        }) =>
+                    if self.roles.verificadores().iter().any(|v| {
+                        !self.verificador_con_prompt(hechos, &Text::from(ronda_id.as_str()), v)
+                    }) =>
                 {
                     paso(
                         "verificacion",
@@ -4751,10 +4761,7 @@ impl Puerta {
                 let pegado = de_la_etapa
                     && match etapa {
                         "integracion" => self.prompt_integrador.is_some(),
-                        "verificacion" => {
-                            self.prompt_verificador.is_some()
-                                && !entro_sin_pegar(hechos, &id, proveedor_id)
-                        }
+                        "verificacion" => self.verificador_con_prompt(hechos, &id, proveedor_id),
                         _ => self.prompt_redactor.is_some(),
                     };
                 let (tipo, campo) = match etapa {
@@ -10220,6 +10227,35 @@ sobre la dosis? Mostrar más"
             };
             assert!(t.contains(linea), "{t}");
             assert!(!t.contains("Motivo:"));
+        }
+    }
+
+    /// RON-022: quien ya tenía el prompt y todavía no respondió sigue pegado: con el otro pegado que falló, y también
+    /// con la app reabierta. Pegárselo otra vez abriría una conversación nueva y perdería la respuesta en curso.
+    #[test]
+    fn reemplazar_a_un_verificador_no_vuelve_a_pegar_en_el_otro() {
+        for reabrir in [false, true] {
+            let c = Carpeta::nueva(&format!("reemplazo-pegado-{reabrir}"));
+            let (mut p, lotes) = ronda_hasta_la_integracion(&c.0);
+            let prompt = p.armar_prompt_integrador().unwrap();
+            p.integrador_pegado(prompt);
+            let informe = registro::pruebas::campo(&lotes, "integradorCompleto");
+            p.registrar_capturas(&[lectura(informe)], &confirmada)
+                .unwrap();
+            let prompt = p.armar_prompt_verificador().unwrap();
+            p.registrar_pegado("verificacion", "glm", &prompt, None, false)
+                .unwrap();
+            if reabrir {
+                p = reabierta(&c.0);
+            }
+            p.reemplazar_en_puesto("verificador", "qwen", Some("gemini"), None)
+                .unwrap();
+            assert_eq!(p.estado_de_panel("glm").unwrap(), "pegado");
+            assert_eq!(p.estado_de_panel("gemini").unwrap(), "por-pegar");
+            assert_eq!(p.paso_siguiente().unwrap().accion, "pegar-verificacion");
+            p.registrar_pegado("verificacion", "gemini", &prompt, None, false)
+                .unwrap();
+            assert_eq!(p.paso_siguiente().unwrap().accion, "capturar");
         }
     }
 
