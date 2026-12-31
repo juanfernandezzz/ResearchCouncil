@@ -55,6 +55,7 @@ impl HiloNucleo {
                 if let Some(specs) = specs {
                     puerta.usar_specs(specs);
                 }
+                puerta.usar_version(crate::interfaz::version_y_motor());
                 puerta.restaurar_ronda_activa();
                 for orden in recibir {
                     orden(&mut puerta);

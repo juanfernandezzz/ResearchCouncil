@@ -395,7 +395,7 @@ const TIPOS: &[(&str, &[Campo])] = &[
             c("enlaceDescarga", Bool),
             // PART-051: el aviso de éxito o parcial de los archivos de la respuesta.
             omitible("archivos", Text),
-            // CAP-018: solo cuando la página seguía escribiendo.
+            // CAP-020: solo cuando la página seguía escribiendo.
             omitible("escribiendo", BoolNulo),
             c("avisadoEn", Text),
         ],

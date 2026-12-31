@@ -990,7 +990,7 @@ fn informe_vigente(leido: &RegistroLeido, ronda: &Hecho) -> io::Result<Text> {
 /// La fuente de una condición que dijo la persona y la app no comprobó.
 const FUENTE_DECLARADA: &str = "declarado";
 
-/// PART-033 (B2) y CAP-018: lo que una captura sin error vio en un panel.
+/// PART-033 (B2) y CAP-020: lo que una captura sin error vio en un panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AvisoCaptura {
     pub proveedor: String,
@@ -4063,7 +4063,7 @@ impl Puerta {
         self.asentar(r)
     }
 
-    /// REG-016: qué decirle a la persona si el registro de la conversación tiene líneas que no se pueden leer.
+    /// REG-019: qué decirle a la persona si el registro de la conversación tiene líneas que no se pueden leer.
     pub fn aviso_del_registro(&mut self) -> io::Result<Option<String>> {
         let leido = self.leer_registro()?;
         let (Some(primera), Some(id)) = (leido.lineas_ilegibles.first(), &self.conversacion_actual)
@@ -8903,7 +8903,7 @@ Ronda: r{i}
         assert!(seccion_avisos(&hechos, &Text::from("otra")).is_empty());
     }
 
-    /// CAP-018: capturar mientras la página sigue escribiendo queda en el registro y en el informe; una recaptura
+    /// CAP-020: capturar mientras la página sigue escribiendo queda en el registro y en el informe; una recaptura
     /// limpia lo quita, y una captura terminada no escribe el campo.
     #[test]
     fn una_captura_a_medio_escribir_se_avisa_hasta_la_recaptura_limpia() {
@@ -8959,7 +8959,7 @@ Ronda: r{i}
         );
     }
 
-    /// REG-016: una línea ilegible se cuenta, se ubica y sale en el informe; el archivo no se toca.
+    /// REG-019: una línea ilegible se cuenta, se ubica y sale en el informe; el archivo no se toca.
     #[test]
     fn una_linea_ilegible_del_registro_se_dice_en_la_app_y_en_el_informe() {
         let c = Carpeta::nueva("registro-danado");

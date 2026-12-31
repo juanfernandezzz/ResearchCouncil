@@ -138,7 +138,7 @@ pub struct InformeFinalInput {
     /// INF-019: las versiones de la app y del motor que armaron el informe.
     pub armado_con: Option<String>,
     /// Tras la integridad de entrega, un párrafo por aviso: la búsqueda declarada (INF-020), los de captura
-    /// (PART-033, B2) y el del registro (REG-016).
+    /// (PART-033, B2) y el del registro (REG-019).
     pub avisos: Vec<String>,
     /// RON-020: quién salió de la ronda, una línea por cada uno, al final de «Condiciones de la ronda».
     pub retiros: Vec<String>,

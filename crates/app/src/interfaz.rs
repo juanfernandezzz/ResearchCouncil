@@ -115,6 +115,8 @@ pub struct Ronda {
     /// ESC-016 y ESC-017: por qué no se envió; la cabecera lo dice mientras el panel siga pegado sin enviar.
     /// Ok: el texto de uno de los estados de enviar.js; Err: el error del panel o del script.
     falla_envio: RefCell<HashMap<String, Result<&'static str, String>>>,
+    /// CAP-020: los paneles cuya última captura llegó con la página escribiendo; hasta recapturar o pegar otra vez.
+    a_medio_escribir: RefCell<HashSet<String>>,
     /// La etapa del último refresco: los menús y la lista la usan sin esperar a la Puerta.
     etapa: Cell<&'static str>,
     /// Lo último que dijo la Puerta: los menús se arman con esto, sin esperarla.
@@ -573,6 +575,18 @@ fn fijar_escala(texto: i64) {
     let escala = ppp as f32 / 96.0 * ajustes::escala(texto, 1.0);
     // SAFETY: se llama al arrancar, antes de crear la ventana y el hilo del núcleo: no hay otros hilos que lean el entorno.
     unsafe { std::env::set_var("SLINT_SCALE_FACTOR", escala.to_string()) };
+}
+
+/// INF-019: con qué se arma el informe. La versión del motor es la de licencias.txt, que el CI compara con Cargo.lock.
+pub fn version_y_motor() -> String {
+    let motor = LICENCIAS
+        .lines()
+        .find_map(|l| l.strip_prefix("chatcog ")?.split('|').next())
+        .unwrap_or("sin versión registrada");
+    format!(
+        "ResearchCouncil {} y el motor ChatCOG {motor}",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 /// IFZ-016: «ResearchCouncil, versión {v}.» y el aviso si las specs vienen de la carpeta de datos (ARR-004).
@@ -1390,6 +1404,15 @@ impl Interfaz {
         self.en_accion(|x, r| async move {
             x.poner_consejo(&r).await;
             x.abrir_paneles(true);
+            // REG-019: las líneas ilegibles se dicen al abrir, no solo en el informe.
+            let aviso = match r.nucleo.pedir(|p| p.aviso_del_registro()).await {
+                Ok(Ok(aviso)) => aviso,
+                Ok(Err(e)) => Some(format!("No se pudo leer el registro: {e}")),
+                Err(e) => Some(e),
+            };
+            if let Some(aviso) = aviso {
+                x.resultado(&aviso, true);
+            }
         });
     }
 
@@ -1461,6 +1484,7 @@ impl Interfaz {
             aviso_adjuntos: RefCell::default(),
             falla_al_abrir: RefCell::default(),
             falla_envio: RefCell::default(),
+            a_medio_escribir: RefCell::default(),
             aviso_revision_pares: RefCell::default(),
             revision_pares_por_texto: Cell::new(false),
             ronda_vista: RefCell::default(),
@@ -1858,6 +1882,7 @@ impl Interfaz {
                         r.falla_revision_pares.borrow_mut().clear();
                         r.falla_rol.borrow_mut().clear();
                         r.falla_envio.borrow_mut().clear();
+                        r.a_medio_escribir.borrow_mut().clear();
                         if se_olvida_lo_pegado(antes.as_deref(), ronda_actual.as_deref()) {
                             for id in &ids {
                                 r.web.forget(id);
@@ -1894,6 +1919,18 @@ impl Interfaz {
                             corto: f.ok(),
                             accion: None,
                         },
+                        None if situacion.problema.is_none()
+                            && r.visible
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|v| r.a_medio_escribir.borrow().contains(v)) =>
+                        {
+                            Situacion {
+                                problema: Some("Se capturó mientras la página seguía escribiendo: la respuesta guardada puede estar incompleta. Cuando termine, vuelve a capturar este panel desde «Más…».".into()),
+                                corto: Some("Capturado a medio escribir: vuelve a capturar."),
+                                accion: situacion.accion,
+                            }
+                        }
                         None => situacion,
                     };
                     *r.vista.borrow_mut() = Vista {
@@ -2287,6 +2324,7 @@ impl Interfaz {
         let n = pegar(r, id, etapa, pregunta, ESPERA_ESCRIBIR, false).await?;
         diagnosticar_pegado_ok(id, etapa, &n, t0.elapsed().as_millis(), None);
         r.falla_envio.borrow_mut().remove(id);
+        r.a_medio_escribir.borrow_mut().remove(id);
         Ok(())
     }
 
@@ -2444,6 +2482,7 @@ impl Interfaz {
                 .collect();
             // El diálogo suelta la acción; «Sí, enviar» la vuelve a tomar.
             x.ocupar(&r, false);
+            let etapa = r.etapa.get();
             x.abrir_dialogo(
                 titulo,
                 &format!(
@@ -2451,10 +2490,16 @@ impl Interfaz {
                     nombres.join(", ")
                 ),
                 false,
-                None,
+                // INF-020: opcional; solo donde la etapa pide buscar en la web.
+                ["investigacion", "revision-pares", "verificacion"]
+                    .contains(&etapa)
+                    .then_some(CASILLA_BUSQUEDA),
                 "Sí, enviar",
-                Box::new(move |x, _, _| {
-                    x.en_accion(move |x, r| async move { x.enviar_a_todos(&r, pendiente).await })
+                Box::new(move |x, _, con_busqueda| {
+                    x.en_accion(move |x, r| async move {
+                        x.enviar_a_todos(&r, pendiente, con_busqueda.then_some(etapa))
+                            .await
+                    })
                 }),
             );
             x.ui.set_dialogo_cancelar_texto("No, todavía no".into());
@@ -2465,7 +2510,13 @@ impl Interfaz {
 
     /// ESC-016 y ESC-017: en paralelo, como el pegado de la pregunta. Un fallo no detiene a los demás; nunca se
     /// reintenta, y el estado de cada panel sale del sondeo, como tras enviar a mano.
-    async fn enviar_a_todos(&self, r: &Rc<Ronda>, pendiente: PendingSend) {
+    /// `con_busqueda`: la etapa, si la persona marcó que la búsqueda web estaba activada (INF-020).
+    async fn enviar_a_todos(
+        &self,
+        r: &Rc<Ronda>,
+        pendiente: PendingSend,
+        con_busqueda: Option<&'static str>,
+    ) {
         let ids = pendiente.destinations().to_vec();
         let n = ids.len();
         self.resultado(
@@ -2476,20 +2527,21 @@ impl Interfaz {
             },
             false,
         );
-        let mut ok = 0;
+        let mut enviados: Vec<String> = Vec::new();
         for (id, salio) in pendiente.confirmed_by_person().await {
             let mut fallas = r.falla_envio.borrow_mut();
             match falla_de_envio(&salio) {
                 None => {
                     fallas.remove(&id);
-                    ok += 1;
+                    enviados.push(id);
                 }
                 Some(f) => {
                     fallas.insert(id, f);
                 }
             }
         }
-        let t = if ok == n && n == 1 {
+        let ok = enviados.len();
+        let mut t = if ok == n && n == 1 {
             format!(
                 "Enviado en {}. Captura cuando termine.",
                 provider_name(&ids[0])
@@ -2501,7 +2553,21 @@ impl Interfaz {
                 "Enviado en {ok} de {n}. Revisa la cabecera de cada uno de los demás: si dice que no se pudo comprobar, mira el panel antes de volver a enviar; si dice que no se envió, envíalo a mano."
             )
         };
-        self.resultado(&t, ok < n);
+        let mut problema = ok < n;
+        if let Some(etapa) = con_busqueda.filter(|_| ok > 0) {
+            let anotado = r
+                .nucleo
+                .pedir(move |p| p.registrar_busqueda_declarada(etapa, &enviados))
+                .await
+                .and_then(|x| x.map_err(|e| e.to_string()));
+            if let Err(e) = anotado {
+                problema = true;
+                t.push_str(&format!(
+                    " No se pudo anotar lo que marcaste sobre la búsqueda web: {e}"
+                ));
+            }
+        }
+        self.resultado(&t, problema);
     }
 
     /// CAP-003 e INV-CAP-002: lee esos paneles en paralelo (techo de 60 s) y los registra según la etapa del
@@ -2517,10 +2583,22 @@ impl Interfaz {
         self.refrescar();
         // PART-033 (B2): cada lectura trae también cuántos mensajes tiene la conversación y si hay un enlace de descarga.
         let mut lecturas = Vec::new();
-        let mut avisos: Vec<(String, Option<i64>, bool)> = Vec::new();
+        let mut avisos: Vec<puerta::AvisoCaptura> = Vec::new();
         for (id, l) in r.web.read(&ids).await {
             if l.problem.is_none() {
-                avisos.push((id.clone(), l.user_messages, l.download_link));
+                // CAP-020: sin dato (la spec no dice cómo saberlo, o la página no respondió) no se avisa.
+                let escribiendo = l.generating == Some(true);
+                if escribiendo {
+                    r.a_medio_escribir.borrow_mut().insert(id.clone());
+                } else {
+                    r.a_medio_escribir.borrow_mut().remove(&id);
+                }
+                avisos.push(puerta::AvisoCaptura {
+                    proveedor: id.clone(),
+                    mensajes: l.user_messages,
+                    enlace: l.download_link,
+                    escribiendo,
+                });
             }
             lecturas.push(del_motor::lectura(&id, l));
         }
@@ -2636,16 +2714,23 @@ impl Interfaz {
                     }
                 }
             }
-            for (id, mensajes, enlace) in &avisos {
+            for v in &avisos {
+                let id = &v.proveedor;
                 let mut dichos: Vec<String> = Vec::new();
-                if let Some(n) = mensajes.filter(|n| *n > 1) {
+                if v.escribiendo {
+                    dichos.push(format!(
+                        "La página de {} seguía escribiendo cuando se capturó. Cuando termine, vuelve a capturarla.",
+                        provider_name(id)
+                    ));
+                }
+                if let Some(n) = v.mensajes.filter(|n| *n > 1) {
                     dichos.push(format!(
                         "La conversación de {} tiene {n} mensajes tuyos. El registro guarda el que pegó la app y la última respuesta.",
                         provider_name(id)
                     ));
                 }
                 // PART-051: si la app ya guardó sus archivos, el aviso de los archivos reemplaza a este.
-                if *enlace && !con_archivos.contains(id) {
+                if v.enlace && !con_archivos.contains(id) {
                     dichos.push(format!(
                         "La respuesta de {} trae un archivo o un enlace de descarga. La app solo recoge el texto del mensaje: si lo que pediste está en el archivo, pídele que lo escriba en el chat y vuelve a capturar.",
                         provider_name(id)
@@ -2657,14 +2742,10 @@ impl Interfaz {
                     }
                 }
             }
-            let (etapa, v) = (r.etapa.get(), avisos.clone());
+            let etapa = r.etapa.get();
             let anotado = r
                 .nucleo
-                .pedir(move |p| {
-                    let v: Vec<(&str, Option<i64>, bool)> =
-                        v.iter().map(|(i, m, e)| (i.as_str(), *m, *e)).collect();
-                    p.registrar_avisos_captura(etapa, &v)
-                })
+                .pedir(move |p| p.registrar_avisos_captura(etapa, &avisos))
                 .await
                 .and_then(|x| x.map_err(|e| e.to_string()));
             if let Err(e) = anotado {
@@ -2838,6 +2919,7 @@ impl Interfaz {
                 // Nada de lo que se recordaba de su panel vuelve a pedir que se pegue o se envíe.
                 r.falla_revision_pares.borrow_mut().remove(&id);
                 r.falla_envio.borrow_mut().remove(&id);
+                r.a_medio_escribir.borrow_mut().remove(&id);
                 r.web.forget(&id);
                 self.resultado(&t, false);
                 // Sin quien faltaba, la investigación puede haber quedado capturada entera.
@@ -2963,6 +3045,7 @@ impl Interfaz {
         for id in std::iter::once(&sale).chain(&entra) {
             r.falla_rol.borrow_mut().remove(id);
             r.falla_envio.borrow_mut().remove(id);
+            r.a_medio_escribir.borrow_mut().remove(id);
             // En la revisión de pares, lo pegado en un investigador sigue siendo suyo.
             if r.investigadores_cerrados.get() || !r.investigadores.contains(id) {
                 r.web.forget(id);
@@ -3266,6 +3349,7 @@ impl Interfaz {
             return error;
         }
         r.falla_envio.borrow_mut().remove(id);
+        r.a_medio_escribir.borrow_mut().remove(id);
         let t_adjuntos = Instant::now();
         let mut rutas = Vec::new();
         if let Some((cuerpo, ruta)) = &propio {
@@ -5086,6 +5170,10 @@ pub(crate) fn confirmacion_de_envio(etapa: &str) -> Option<(&'static str, &'stat
     })
 }
 
+/// INF-020: la casilla opcional de la confirmación. Lo que se marca queda en el registro como dicho por la persona.
+const CASILLA_BUSQUEDA: &str =
+    "Comprobé que la búsqueda web está activada en todos estos paneles (se anota en el informe)";
+
 /// ESC-016 y ESC-017: lo que dice la cabecera de un panel que «Enviar a todos» no envió. Ok: uno de los textos de
 /// abajo; Err: el error del panel o del script.
 pub(crate) fn falla_de_envio(salio: &SendOutcome) -> Option<Result<&'static str, String>> {
@@ -5382,6 +5470,19 @@ mod pruebas {
         drop(tarea);
         assert!(claves.borrow().is_empty(), "la clave quedó libre");
         assert!(Abriendo::tomar(&claves, "rol:x").is_some());
+    }
+
+    #[test]
+    fn la_version_del_informe_nombra_la_app_y_el_motor() {
+        let v = version_y_motor();
+        let motor = v
+            .strip_prefix(concat!(
+                "ResearchCouncil ",
+                env!("CARGO_PKG_VERSION"),
+                " y el motor ChatCOG v"
+            ))
+            .unwrap_or_else(|| panic!("{v}"));
+        assert!(motor.starts_with(|c: char| c.is_ascii_digit()), "{v}");
     }
 
     #[test]
