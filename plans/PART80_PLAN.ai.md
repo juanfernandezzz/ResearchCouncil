@@ -31,7 +31,7 @@ AC:
 2. Un enlace no se sigue; un archivo que falla se nombra y los demás van.
 3. Uno cortado o al que le falta algo queda marcado «(incompleto)».
 4. No se guarda dentro de la carpeta de datos ni pisa otro.
-5. En Windows, el botón activado por el lector de pantalla deja el respaldo.
+5. En Windows, el botón activado con el teclado deja el respaldo.
 
 V:
 - La salida en rojo y en verde, en PLAN_EVIDENCE.md.

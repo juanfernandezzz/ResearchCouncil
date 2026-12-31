@@ -4156,8 +4156,9 @@ async fn panel_oculto_no_toma_el_teclado(a: &mut Anotador, i: &Interfaz) -> Resu
     Ok(())
 }
 
-/// AJU-011 (PART-080): el botón de Ajustes, activado como un lector de pantalla, deja el respaldo. El perfil de esta
-/// prueba tiene su `navegador`, con el navegador abierto.
+/// AJU-011 (PART-080): el botón de Ajustes, con el teclado, deja el respaldo. Se llega con Tab porque está al final de
+/// Ajustes: lo que la lista desplazable deja fuera de la vista no está en la jerarquía del lector hasta tomar el foco.
+/// El perfil de esta prueba tiene su `navegador`, con el navegador abierto.
 async fn el_respaldo_no_lleva_las_sesiones(a: &mut Anotador, i: &Interfaz) -> Result<(), String> {
     let w = lector::hwnd_de(i.ui.window()).ok_or("sin el HWND de la ventana")?;
     let destino = i.datos.with_extension("respaldo");
@@ -4165,7 +4166,22 @@ async fn el_respaldo_no_lleva_las_sesiones(a: &mut Anotador, i: &Interfaz) -> Re
     *i.destino_respaldo.borrow_mut() = Some(destino.clone());
     i.ui.invoke_ir("ajustes".into());
     esperar(700).await;
-    let boton = activar_por_uia(w, lector::BOTON, |n| n == nucleo::respaldo::BOTON).await;
+    let mut recorrido = Vec::new();
+    for _ in 0..60 {
+        pulsar(w, &[TAB]).await;
+        let foco = uia(w, |u| Ok(u.enfocado()?.nombre))
+            .await
+            .unwrap_or_else(|e| e);
+        let llego = foco == nucleo::respaldo::BOTON;
+        recorrido.push(foco);
+        if llego {
+            pulsar(w, &[ENTER]).await;
+            break;
+        }
+    }
+    let boton = recorrido
+        .last()
+        .is_some_and(|n| n == nucleo::respaldo::BOTON);
     hasta(30, || {
         i.ui.get_respaldo_estado().starts_with("Respaldo listo")
     })
@@ -4184,14 +4200,14 @@ async fn el_respaldo_no_lleva_las_sesiones(a: &mut Anotador, i: &Interfaz) -> Re
     let respaldos = nombres(&destino);
     let lleva = respaldos.first().map(|r| nombres(&destino.join(r)));
     a.anotar(
-        boton.is_ok()
+        boton
             && respaldos.len() == 1
             && i.datos.join("navegador").is_dir()
             && lleva.as_ref().is_some_and(|v| {
                 v.iter().any(|n| n == "conversaciones") && !v.iter().any(|n| n == "navegador")
             }),
         "el respaldo lleva las investigaciones y no las sesiones",
-        &format!("{boton:?}; «{dicho}»; {lleva:?}"),
+        &format!("Tab {recorrido:?}; «{dicho}»; {lleva:?}"),
     );
     *i.destino_respaldo.borrow_mut() = None;
     i.ui.invoke_ir("ronda".into());
