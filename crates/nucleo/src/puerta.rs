@@ -191,6 +191,7 @@ pub struct Puerta {
     pool: Vec<String>,
     /// PART-036 (A6): las specs en uso (las del ejecutable o las de la carpeta de datos), para el informe.
     specs: String,
+    version: Option<String>,
     indice_ronda: i64,
     conversacion_actual: Option<String>,
     ronda_actual: Option<String>,
@@ -986,6 +987,26 @@ fn informe_vigente(leido: &RegistroLeido, ronda: &Hecho) -> io::Result<Text> {
     )
 }
 
+/// La fuente de una condición que dijo la persona y la app no comprobó.
+const FUENTE_DECLARADA: &str = "declarado";
+
+/// PART-033 (B2) y CAP-018: lo que una captura sin error vio en un panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AvisoCaptura {
+    pub proveedor: String,
+    /// Mensajes de la persona en la conversación, si la página los deja contar.
+    pub mensajes: Option<i64>,
+    pub enlace: bool,
+    /// La página seguía escribiendo la respuesta al leerla.
+    pub escribiendo: bool,
+}
+
+impl AvisoCaptura {
+    fn hay_que_avisar(&self) -> bool {
+        self.mensajes.is_some_and(|n| n > 1) || self.enlace || self.escribiendo
+    }
+}
+
 impl Puerta {
     /// `pool` es el de investigadores en su orden fijo, de donde salen los P#.
     pub fn new(
@@ -1004,6 +1025,7 @@ impl Puerta {
             roles,
             pool,
             specs: datos::SPECS_JSON.to_string(),
+            version: None,
             indice_ronda: 0,
             conversacion_actual: None,
             ronda_actual: None,
@@ -2567,6 +2589,7 @@ impl Puerta {
             else {
                 return Ok(sin_ronda());
             };
+            let aviso_registro = self.aviso_del_registro()?;
             let pool_propio = self.pool_de_la_ronda()?;
             let pool = &strs(&pool_propio)[..];
             let roles = self.roles.clone();
@@ -2853,7 +2876,12 @@ impl Puerta {
                     "no persistida en el registro (se informa en pantalla al pegar cada panel)"
                         .into(),
                 pegados: self.pegados_del_informe(hechos, &id),
-                avisos_captura: seccion_avisos(hechos, &id),
+                armado_con: self.version.clone(),
+                avisos: seccion_busqueda(hechos, &id)
+                    .into_iter()
+                    .chain(seccion_avisos(hechos, &id))
+                    .chain(aviso_registro)
+                    .collect(),
                 retiros: [
                     seccion_retiros(hechos, &id, &codigo_de_proveedor, self.desfase_local),
                     seccion_reemplazos(hechos, &id, &codigo_de_proveedor, self.desfase_local),
@@ -3832,6 +3860,11 @@ impl Puerta {
         self.specs = specs;
     }
 
+    /// INF-019: con qué versiones de la app y del motor se arma el informe.
+    pub fn usar_version(&mut self, version: String) {
+        self.version = Some(version);
+    }
+
     /// PART-036 (A6): «Lo que se pegó» del informe, con las specs en uso.
     fn pegados_del_informe(&self, hechos: &[Hecho], ronda: &Text) -> Option<String> {
         seccion_pegados(hechos, ronda, &self.specs)
@@ -3945,17 +3978,14 @@ impl Puerta {
     pub fn registrar_avisos_captura(
         &mut self,
         etapa: &str,
-        avisos: &[(&str, Option<i64>, bool)],
+        avisos: &[AvisoCaptura],
     ) -> io::Result<()> {
         self.profundidad += 1;
         let r = (|| -> io::Result<()> {
             let Some(ronda_id) = self.ronda_actual.clone() else {
                 return Ok(());
             };
-            let previos: Vec<(String, String)> = if avisos
-                .iter()
-                .any(|(_, m, e)| !(m.is_some_and(|n| n > 1) || *e))
-            {
+            let previos: Vec<(String, String)> = if avisos.iter().any(|a| !a.hay_que_avisar()) {
                 self.leer_registro()?
                     .hechos
                     .iter()
@@ -3976,25 +4006,54 @@ impl Puerta {
             } else {
                 Vec::new()
             };
-            for (proveedor, mensajes, enlace) in avisos {
+            for a in avisos {
                 // Una recaptura limpia reemplaza el aviso anterior de ese panel (el último hecho manda).
-                let con_aviso = mensajes.is_some_and(|n| n > 1) || *enlace;
-                if !con_aviso && !previos.iter().any(|(e, p)| e == etapa && p == proveedor) {
+                if !a.hay_que_avisar()
+                    && !previos.iter().any(|(e, p)| e == etapa && *p == a.proveedor)
+                {
                     continue;
                 }
+                let mut campos = vec![
+                    ("id", Value::Text((self.nuevo_id)().into())),
+                    ("rondaId", Value::Text(Text::from(ronda_id.as_str()))),
+                    ("etapa", Value::Text(etapa.into())),
+                    ("proveedorId", Value::Text(a.proveedor.as_str().into())),
+                    (
+                        "mensajesDePersona",
+                        a.mensajes.map_or(Value::Null, Value::Integer),
+                    ),
+                    ("enlaceDescarga", Value::Bool(a.enlace)),
+                    ("avisadoEn", Value::Text(self.ahora().into())),
+                ];
+                if a.escribiendo {
+                    campos.push(("escribiendo", Value::Bool(true)));
+                }
+                self.escribir(&Hecho::nuevo("aviso-captura", &campos)?)?;
+            }
+            Ok(())
+        })();
+        self.asentar(r)
+    }
+
+    /// INF-020: lo que la persona declaró al enviar: la búsqueda web estaba activada en esos paneles. Es su palabra,
+    /// la app no lo comprueba.
+    pub fn registrar_busqueda_declarada(&mut self, etapa: &str, ids: &[String]) -> io::Result<()> {
+        self.profundidad += 1;
+        let r = (|| -> io::Result<()> {
+            let Some(ronda_id) = self.ronda_actual.clone() else {
+                return Ok(());
+            };
+            for id in ids {
                 let h = Hecho::nuevo(
-                    "aviso-captura",
+                    "condicion-herramientas",
                     &[
                         ("id", Value::Text((self.nuevo_id)().into())),
                         ("rondaId", Value::Text(Text::from(ronda_id.as_str()))),
+                        ("proveedorId", Value::Text(id.as_str().into())),
                         ("etapa", Value::Text(etapa.into())),
-                        ("proveedorId", Value::Text((*proveedor).into())),
-                        (
-                            "mensajesDePersona",
-                            mensajes.map_or(Value::Null, Value::Integer),
-                        ),
-                        ("enlaceDescarga", Value::Bool(*enlace)),
-                        ("avisadoEn", Value::Text(self.ahora().into())),
+                        ("busquedaWebActivada", Value::Bool(true)),
+                        ("fuente", Value::Text(FUENTE_DECLARADA.into())),
+                        ("registradoEn", Value::Text(self.ahora().into())),
                     ],
                 )?;
                 self.escribir(&h)?;
@@ -4002,6 +4061,33 @@ impl Puerta {
             Ok(())
         })();
         self.asentar(r)
+    }
+
+    /// REG-016: qué decirle a la persona si el registro de la conversación tiene líneas que no se pueden leer.
+    pub fn aviso_del_registro(&mut self) -> io::Result<Option<String>> {
+        let leido = self.leer_registro()?;
+        let (Some(primera), Some(id)) = (leido.lineas_ilegibles.first(), &self.conversacion_actual)
+        else {
+            return Ok(None);
+        };
+        let (n, linea) = (leido.lineas_ilegibles.len(), primera.numero);
+        let que = if leido.ultima_linea_incompleta {
+            format!(
+                "La última línea del registro (la {linea}) quedó a medio escribir, como cuando el equipo se apaga de golpe. Lo que decía no se puede leer; lo anterior está completo."
+            )
+        } else if n == 1 {
+            format!(
+                "El registro tiene una línea que no se puede leer, la {linea}. Lo que decía falta en la app y en el informe."
+            )
+        } else {
+            format!(
+                "El registro tiene {n} líneas que no se pueden leer; la primera es la {linea}. Lo que decían falta en la app y en el informe."
+            )
+        };
+        Ok(Some(format!(
+            "{que} La app no cambió el archivo: conversaciones/{id}{}, en la carpeta de datos.",
+            registro::SUFIJO_REGISTRO
+        )))
     }
 
     /// RON-020: los investigadores de la ronda: el consejo menos quien salió de ella sin haber respondido.
@@ -4884,6 +4970,38 @@ fn con_punto(t: &str) -> String {
     }
 }
 
+/// INF-020: la búsqueda web que la persona declaró al enviar, por etapa. None si no declaró ninguna.
+fn seccion_busqueda(hechos: &[Hecho], ronda: &Text) -> Option<String> {
+    let mut etapas: Vec<(&str, Vec<String>)> = Vec::new();
+    for h in hechos.iter().filter(|h| {
+        es_de(h, "condicion-herramientas", ronda)
+            && h.valor("busquedaWebActivada") == &Value::Bool(true)
+            && h.texto("fuente").and_then(Text::as_str) == Some(FUENTE_DECLARADA)
+    }) {
+        let cad = |k: &str| h.texto(k).and_then(Text::as_str).unwrap_or_default();
+        let (etapa, quien) = (
+            cad("etapa"),
+            chatcog::specs::provider_name(cad("proveedorId")),
+        );
+        match etapas.iter_mut().find(|(e, _)| *e == etapa) {
+            Some((_, v)) if v.contains(&quien) => {}
+            Some((_, v)) => v.push(quien),
+            None => etapas.push((etapa, vec![quien])),
+        }
+    }
+    if etapas.is_empty() {
+        return None;
+    }
+    let partes: Vec<String> = etapas
+        .iter()
+        .map(|(e, v)| format!("{} ({})", ronda::nombre_de_etapa(e), ronda::lista_con_y(v)))
+        .collect();
+    Some(format!(
+        "**Búsqueda web:** al enviar, la persona declaró que estaba activada en {}. La app no lo comprueba.",
+        ronda::lista_con_y(&partes)
+    ))
+}
+
 /// PART-033 (B2): los avisos de captura de la ronda para «Condiciones de la ronda», el último de cada panel y
 /// etapa.
 fn seccion_avisos(hechos: &[Hecho], ronda: &Text) -> Vec<String> {
@@ -4912,6 +5030,9 @@ fn seccion_avisos(hechos: &[Hecho], ronda: &Text) -> Vec<String> {
             chatcog::specs::provider_name(&cad(h, "proveedorId")),
             ronda::nombre_de_etapa(&cad(h, "etapa"))
         );
+        if h.valor("escribiendo") == &Value::Bool(true) {
+            lineas.push(format!("{quien}: la página seguía escribiendo cuando se capturó, así que la respuesta guardada puede estar incompleta."));
+        }
         if let Some(n) = h.entero("mensajesDePersona").filter(|n| *n > 1) {
             lineas.push(format!("{quien}: la conversación tuvo {n} mensajes de la persona; el registro guarda el que pegó la app y la última respuesta."));
         }
@@ -8743,14 +8864,14 @@ Ronda: r{i}
         p.registrar_avisos_captura(
             "investigacion",
             &[
-                ("chatgpt", Some(1), false),
-                ("gemini", None, false),
-                ("claude", Some(3), false),
-                ("mistral", Some(1), true),
+                aviso("chatgpt", Some(1), false),
+                aviso("gemini", None, false),
+                aviso("claude", Some(3), false),
+                aviso("mistral", Some(1), true),
             ],
         )
         .unwrap();
-        p.registrar_avisos_captura("investigacion", &[("claude", Some(4), true)])
+        p.registrar_avisos_captura("investigacion", &[aviso("claude", Some(4), true)])
             .unwrap();
         let hechos = hechos_de(&c.0, &p);
         let v: Vec<(String, Option<i64>, bool)> = de_tipo(&hechos, "aviso-captura")
@@ -8780,6 +8901,123 @@ Ronda: r{i}
             ]
         );
         assert!(seccion_avisos(&hechos, &Text::from("otra")).is_empty());
+    }
+
+    /// CAP-018: capturar mientras la página sigue escribiendo queda en el registro y en el informe; una recaptura
+    /// limpia lo quita, y una captura terminada no escribe el campo.
+    #[test]
+    fn una_captura_a_medio_escribir_se_avisa_hasta_la_recaptura_limpia() {
+        let c = Carpeta::nueva("aviso-a-medias");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        p.registrar_avisos_captura(
+            "investigacion",
+            &[
+                AvisoCaptura {
+                    escribiendo: true,
+                    ..aviso("claude", Some(1), false)
+                },
+                aviso("gemini", Some(2), false),
+            ],
+        )
+        .unwrap();
+        let ronda = Text::from(p.ronda_actual.clone().unwrap().as_str());
+        let hechos = hechos_de(&c.0, &p);
+        assert_eq!(
+            seccion_avisos(&hechos, &ronda)[0],
+            "Claude (Investigación): la página seguía escribiendo cuando se capturó, así que la respuesta guardada puede estar incompleta."
+        );
+        let gemini = de_tipo(&hechos, "aviso-captura").last().unwrap();
+        assert!(!String::from_utf8_lossy(&gemini.a_linea()).contains("escribiendo"));
+        p.registrar_avisos_captura("investigacion", &[aviso("claude", Some(1), false)])
+            .unwrap();
+        let ahora = seccion_avisos(&hechos_de(&c.0, &p), &ronda);
+        assert!(ahora.iter().all(|l| !l.contains("Claude")), "{ahora:?}");
+    }
+
+    /// INF-020: lo que la persona declaró al enviar sale en el informe como declaración, por etapa, sin repetir.
+    #[test]
+    fn la_busqueda_declarada_al_enviar_sale_en_el_informe_como_declaracion() {
+        let c = Carpeta::nueva("busqueda-declarada");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        let ronda = Text::from(p.ronda_actual.clone().unwrap().as_str());
+        assert_eq!(seccion_busqueda(&hechos_de(&c.0, &p), &ronda), None);
+        p.registrar_busqueda_declarada("investigacion", &["claude".into(), "gemini".into()])
+            .unwrap();
+        p.registrar_busqueda_declarada("verificacion", &["deepseek".into()])
+            .unwrap();
+        p.registrar_busqueda_declarada("investigacion", &["claude".into()])
+            .unwrap();
+        assert_eq!(
+            seccion_busqueda(&hechos_de(&c.0, &p), &ronda).unwrap(),
+            "**Búsqueda web:** al enviar, la persona declaró que estaba activada en Investigación (Claude y Gemini) y Verificación (DeepSeek). La app no lo comprueba."
+        );
+        assert_eq!(
+            seccion_busqueda(&hechos_de(&c.0, &p), &Text::from("otra")),
+            None
+        );
+    }
+
+    /// REG-016: una línea ilegible se cuenta, se ubica y sale en el informe; el archivo no se toca.
+    #[test]
+    fn una_linea_ilegible_del_registro_se_dice_en_la_app_y_en_el_informe() {
+        let c = Carpeta::nueva("registro-danado");
+        let mut p = nueva_puerta(&c.0);
+        assert_eq!(p.aviso_del_registro().unwrap(), None);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        assert_eq!(p.aviso_del_registro().unwrap(), None);
+        let id = p.conversacion_actual.clone().unwrap();
+        let ruta = registro::ruta_archivo(&c.0, &id);
+        let sano = fs::read_to_string(&ruta).unwrap();
+        let archivo = format!("conversaciones/{id}.v2.jsonl");
+
+        // La última a medias: la firma de un corte.
+        fs::write(&ruta, format!("{sano}{{\"tipo\":\"resp")).unwrap();
+        let n = sano.lines().count();
+        assert_eq!(
+            p.aviso_del_registro().unwrap().unwrap(),
+            format!(
+                "La última línea del registro (la {}) quedó a medio escribir, como cuando el equipo se apaga de golpe. Lo que decía no se puede leer; lo anterior está completo. La app no cambió el archivo: {archivo}, en la carpeta de datos.",
+                n + 1
+            )
+        );
+
+        let roto = format!("roto\n{sano}roto también\n");
+        fs::write(&ruta, &roto).unwrap();
+        let aviso = p.aviso_del_registro().unwrap().unwrap();
+        assert_eq!(
+            aviso,
+            format!(
+                "El registro tiene 2 líneas que no se pueden leer; la primera es la 1. Lo que decían falta en la app y en el informe. La app no cambió el archivo: {archivo}, en la carpeta de datos."
+            )
+        );
+        assert!(informe_de(&mut p).contains(&aviso));
+        assert!(fs::read_to_string(&ruta).unwrap().starts_with(&roto));
+    }
+
+    /// INF-019: el informe dice con qué versiones se armó; sin versión no inventa la línea.
+    #[test]
+    fn el_informe_dice_con_que_version_se_armo() {
+        let c = Carpeta::nueva("version-del-informe");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        assert!(!informe_de(&mut p).contains("Armado con"));
+        p.usar_version("ResearchCouncil 9.9.9 y el motor ChatCOG v8.8.8".into());
+        let md = informe_de(&mut p);
+        assert!(
+            md.contains("\nArmado con ResearchCouncil 9.9.9 y el motor ChatCOG v8.8.8\n"),
+            "{md}"
+        );
+    }
+
+    fn aviso(proveedor: &str, mensajes: Option<i64>, enlace: bool) -> AvisoCaptura {
+        AvisoCaptura {
+            proveedor: proveedor.into(),
+            mensajes,
+            enlace,
+            escribiendo: false,
+        }
     }
 
     // PART-032 (D52.3, A6): «Lo que se pegó» dice cuánto se pegó, las veces repetidas y el archivo que no cabe.

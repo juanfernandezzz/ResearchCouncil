@@ -135,8 +135,11 @@ pub struct InformeFinalInput {
     pub integridad_entrega: String,
     /// PART-032 (D52.3): «Lo que se pegó», ya armada; si hay, reemplaza la línea de integridad de entrega.
     pub pegados: Option<String>,
-    /// PART-033 (B2): una línea por aviso de captura, tras la integridad de entrega.
-    pub avisos_captura: Vec<String>,
+    /// INF-019: las versiones de la app y del motor que armaron el informe.
+    pub armado_con: Option<String>,
+    /// Tras la integridad de entrega, un párrafo por aviso: la búsqueda declarada (INF-020), los de captura
+    /// (PART-033, B2) y el del registro (REG-016).
+    pub avisos: Vec<String>,
     /// RON-020: quién salió de la ronda, una línea por cada uno, al final de «Condiciones de la ronda».
     pub retiros: Vec<String>,
     pub semilla: Text,
@@ -920,6 +923,14 @@ pub fn armar(input: &InformeFinalInput) -> Text {
         "".into(),
         format!("Conversación: {}", input.conversacion_id).into(),
         format!("Ronda: {}", input.ronda_id).into(),
+    ]);
+    partes.extend(
+        input
+            .armado_con
+            .iter()
+            .map(|v| format!("Armado con {v}").into()),
+    );
+    partes.extend([
         "".into(),
         format!("Integrador de esta ronda: {integrador}").into(),
         "".into(),
@@ -951,7 +962,7 @@ pub fn armar(input: &InformeFinalInput) -> Text {
         );
         partes.extend([l.into(), "".into()]);
     }
-    for l in &input.avisos_captura {
+    for l in &input.avisos {
         partes.extend([Text::from(l.as_str()), "".into()]);
     }
     partes.push(T::de("**Semilla de la ronda:** ").t(&input.semilla).0);
@@ -1353,7 +1364,8 @@ pub(crate) mod pruebas {
                 .collect(),
             integridad_entrega: st(campo(e, "integridadEntrega")),
             pegados: None,
-            avisos_captura: Vec::new(),
+            armado_con: None,
+            avisos: Vec::new(),
             retiros: Vec::new(),
             semilla: tx(campo(e, "semilla")),
             proveedores_cargados_incompletos: opc(e, "proveedoresCargadosIncompletos").map(strs),
@@ -1523,7 +1535,7 @@ pub(crate) mod pruebas {
     fn informe_trae_los_avisos_de_captura() {
         assert!(!armar_caso(0).contains("enlace de descarga"));
         let mut e = de_entrada(&casos()[0].0);
-        e.avisos_captura = vec![
+        e.avisos = vec![
             "Claude (Investigación): la respuesta traía un archivo o un enlace de descarga.".into(),
         ];
         let t = armar(&e).to_string_lossy().into_owned();
