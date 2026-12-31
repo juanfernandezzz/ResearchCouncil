@@ -2066,7 +2066,7 @@ mod pruebas {
     // ESC-011 (T22): el prompt de un rol se verifica solo por igualdad, con la misma normalización.
     #[test]
     fn prompts_el_de_un_rol_se_verifica_por_igualdad() {
-        let prompt = crate::prompts::armar_prompt_redactor(&t("¿La pregunta?"));
+        let prompt = crate::prompts::armar_prompt_redactor(&t("¿La pregunta?"), 7);
         let duro = reemplazar(&reemplazar(&prompt, "\n", "\r\n"), " ", "\u{A0}");
         assert_eq!(verificar_igualdad(&prompt, &duro), None);
         let (l, n) = (lineas(&prompt), unidades(&prompt));

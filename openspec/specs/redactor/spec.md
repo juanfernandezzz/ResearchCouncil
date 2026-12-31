@@ -28,7 +28,7 @@ Propósito: entregar al redactor un archivo con todo el material de la ronda (in
 - Plataforma: ambas
 
 ### RED-004 · Prompt del redactor y archivo adjunto
-- Qué hace: el prompt sale de la plantilla del redactor con `{{PREGUNTA}}`; la plantilla pide como primera línea «ARCHIVO: primera marca = …, ultima marca = …» o «ARCHIVO: no pude leer el archivo adjunto», citas como [H12], [P3], [A CONFIRMA H12], [EN DISPUTA H12] y una sección PENDIENTE al final. La app abre conversación nueva, pega el prompt verificado por igualdad y adjunta el archivo guardado en la carpeta `redactor`.
+- Qué hace: el prompt sale de la plantilla del redactor con `{{PREGUNTA}}` y `{{N}}`, cuántas respuestas hay; la plantilla pide como primera línea «ARCHIVO: primera marca = …, ultima marca = …» o «ARCHIVO: no pude leer el archivo adjunto», citas como [H12], [P3], [A CONFIRMA H12], [EN DISPUTA H12] y una sección PENDIENTE al final. La app abre conversación nueva, pega el prompt verificado por igualdad y adjunta el archivo guardado en la carpeta `redactor`.
 - Condición y resultado observable: mensaje «Prompt pegado en {nombre}. Comprueba que el archivo quedó adjunto, revísalo y envíalo.».
 - Fuente: motor/Runtime/Prompts.cs:154 ; packages/analysis/src/prompt-redactor.ts:28 ; packages/analysis/src/prompt-redactor.ts:32 ; packages/analysis/src/prompt-redactor.ts:61 ; packages/analysis/src/prompt-redactor.ts:67 ; unity/Assets/Interfaz/PantallaRonda.cs:1134-1155
 - Prueba: vector — motor/Tests/PromptsPruebas.cs:25 (LosPromptsSonLosMismosQueArmaElTypeScript)

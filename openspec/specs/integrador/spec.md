@@ -21,7 +21,7 @@ Propósito: armar para el integrador la tabla anonimizada de hallazgos de los in
 - Plataforma: ambas
 
 ### INT-003 · Prompt del integrador desde la plantilla
-- Qué hace: sustituye `{{PREGUNTA}}` y `{{HALLAZGOS}}` en la plantilla del integrador; la plantilla pide primera línea «TITULO: …», cinco secciones (la quinta «QUE CONVIENE RESCATAR») y una referencia [H##] por párrafo, salvo el que empieza con «LA TABLA NO ALCANZA».
+- Qué hace: sustituye en la plantilla del integrador `{{PREGUNTA}}`, `{{LEYERON}}` (cuántos investigadores entregaron su revisión) y `{{N}}` (cuántas respuestas hay); la tabla va en su archivo; la plantilla pide primera línea «TITULO: …», cinco secciones (la quinta «QUE CONVIENE RESCATAR») y una referencia [H##] por párrafo, salvo el que empieza con «LA TABLA NO ALCANZA».
 - Condición y resultado observable: el prompt armado coincide con el de referencia de TypeScript.
 - Fuente: motor/Runtime/Prompts.cs:105-106 ; packages/analysis/src/prompt-integrador.ts:49 ; packages/analysis/src/prompt-integrador.ts:73 ; packages/analysis/src/prompt-integrador.ts:85-87
 - Prueba: vector — motor/Tests/PromptsPruebas.cs:25 (LosPromptsSonLosMismosQueArmaElTypeScript) ; motor/Tests/Referencias.g.cs:217 (Prompts)

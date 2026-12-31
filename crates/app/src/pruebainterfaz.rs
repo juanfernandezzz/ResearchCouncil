@@ -567,7 +567,11 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     ui.invoke_guardar();
     esperar(50).await;
     let mensaje = ui.get_mensaje();
-    a.anotar(mensaje == ajustes::GUARDADO, "cambio guardado", &mensaje);
+    a.anotar(
+        mensaje == ajustes::CONSEJO_GUARDADO,
+        "cambio guardado",
+        &mensaje,
+    );
 
     // PART-055 (AC5): Muse es de clase investigador: no se ofrece de integrador, verificador ni redactor.
     let muse_de_operador = indice(i, "muse") >= 0 || ui.get_nombres().iter().any(|n| n == "Muse");
@@ -596,7 +600,7 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     comprobar_ronda(
         a,
         i,
-        "el cambio no se aplica antes de reabrir",
+        "con una ronda abierta, el consejo guardado no la cambia",
         &INVESTIGADORES_ESPERADOS,
     );
     // Para la fase 3: un archivo con el tema y sin el tamaño; el tema se conserva.

@@ -323,6 +323,10 @@ fn strs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
 
+fn lista_de<'a>(ids: impl IntoIterator<Item = &'a str>) -> Value {
+    Value::List(ids.into_iter().map(|t| Value::Text(t.into())).collect())
+}
+
 fn opcional(t: Option<&Text>) -> Value {
     t.map_or(Value::Null, |t| Value::Text(t.clone()))
 }
@@ -1248,22 +1252,30 @@ impl Puerta {
     /// REG-014: al arrancar, la última ronda (por índice) de la conversación no de prueba más nueva
     /// (por creadaEn). Solo lee; un archivo que no se puede leer se salta.
     pub fn restaurar_ronda_activa(&mut self) {
-        let mut mejor: Option<(Option<Text>, String, Hecho)> = None;
+        // RNF: la primera línea de cada archivo alcanza para ordenar las conversaciones; entera se lee la que hace falta.
+        let mut conversaciones: Vec<(Option<Text>, String)> = Vec::new();
         for id in archivos_de_conversacion(&self.carpeta) {
-            let Ok(leido) = registro::leer_archivo(&self.carpeta, &id) else {
-                continue;
-            };
             let id_t = Text::from(id.as_str());
-            let Some(conversacion) = leido
-                .hechos
-                .iter()
-                .find(|h| h.tipo() == "conversacion" && h.texto("id") == Some(&id_t))
-            else {
+            let es = |h: &Hecho| h.tipo() == "conversacion" && h.texto("id") == Some(&id_t);
+            let conversacion = registro::primer_hecho(&self.carpeta, &id)
+                .filter(es)
+                .or_else(|| {
+                    let leido = registro::leer_archivo(&self.carpeta, &id).ok()?;
+                    leido.hechos.into_iter().find(es)
+                });
+            if let Some(c) = conversacion
+                && c.valor("esPrueba") != &Value::Bool(true)
+            {
+                conversaciones.push((texto_de(&c, "creadaEn"), id));
+            }
+        }
+        conversaciones.sort_by(|(a, _), (b, _)| b.cmp(a));
+        for (_, id) in conversaciones {
+            let id_t = Text::from(id.as_str());
+            self.conversacion_actual = Some(id);
+            let Ok(leido) = self.leer_registro() else {
                 continue;
             };
-            if conversacion.valor("esPrueba") == &Value::Bool(true) {
-                continue;
-            }
             let mut ultima: Option<&Hecho> = None;
             for r in leido
                 .hechos
@@ -1274,16 +1286,60 @@ impl Puerta {
                     ultima = Some(r);
                 }
             }
-            let Some(ultima) = ultima else { continue };
-            let creada = texto_de(conversacion, "creadaEn");
-            if mejor.as_ref().is_none_or(|(c, _, _)| creada > *c) {
-                mejor = Some((creada, id, ultima.clone()));
+            let Some(ronda) = ultima else { continue };
+            self.indice_ronda = ronda.entero("indice").unwrap_or(0) + 1;
+            let ronda_id = ronda.texto("id").cloned().unwrap_or_default();
+            // REG-016: a una ronda abandonada no se vuelve; la siguiente va en la misma conversación.
+            let abandonada = leido.hechos.iter().any(|h| {
+                es_de(h, "cierre", &ronda_id)
+                    && h.texto("motivo").and_then(Text::as_str) == Some("abandonada")
+            });
+            if !abandonada {
+                self.ronda_actual = Some(ronda_id.to_string_lossy().into_owned());
+                self.tomar_consejo(&leido.hechos, ronda);
             }
+            return;
         }
-        let Some((_, id, ronda)) = mejor else { return };
-        self.conversacion_actual = Some(id);
-        self.ronda_actual = ronda.texto("id").map(|t| t.to_string_lossy().into_owned());
-        self.indice_ronda = ronda.entero("indice").unwrap_or(0) + 1;
+        self.conversacion_actual = None;
+    }
+
+    /// RON-021: el consejo que guardó la ronda, con sus reemplazos en orden. Una ronda anterior a PART-081 sigue con el
+    /// de Ajustes, que es con el que se creó esta Puerta.
+    fn tomar_consejo(&mut self, hechos: &[Hecho], ronda: &Hecho) {
+        if let Some((investigadores, roles)) = ronda::consejo_guardado(ronda) {
+            self.pool = investigadores;
+            self.roles = roles;
+        }
+        let id = ronda.texto("id").cloned().unwrap_or_default();
+        for h in hechos.iter().filter(|h| es_de(h, "reemplazo", &id)) {
+            let t = |campo: &str| h.texto(campo).and_then(Text::as_str).unwrap_or("");
+            self.roles.reemplazar(t("puesto"), t("sale"), t("entra"));
+        }
+        self.activos = self.consejo_cargado();
+    }
+
+    fn consejo_cargado(&self) -> Vec<String> {
+        let conocidos = datos::ids_de_la_ronda(&self.specs);
+        ronda::consejo(&strs(&conocidos), &strs(&self.pool), &self.roles)
+    }
+
+    /// RON-021: los investigadores y los puestos con que trabaja la Puerta.
+    pub fn consejo(&self) -> (Vec<String>, RolesElegidos) {
+        (self.pool.clone(), self.roles.clone())
+    }
+
+    /// RON-021: el consejo de Ajustes, si no hay una ronda abierta: esa sigue con el suyo. Devuelve el que vale.
+    pub fn usar_consejo(
+        &mut self,
+        investigadores: Vec<String>,
+        roles: RolesElegidos,
+    ) -> (Vec<String>, RolesElegidos) {
+        if self.ronda_actual.is_none() {
+            self.pool = investigadores;
+            self.roles = roles;
+            self.activos = self.consejo_cargado();
+        }
+        self.consejo()
     }
 
     /// Lo leído de `ruta` para el historial: de la memoria si el archivo no cambió de largo ni de
@@ -1370,8 +1426,7 @@ impl Puerta {
                     etapa: dominio::etapa_de_ronda(
                         hechos,
                         ronda_id.as_ref().unwrap_or(&Text::default()),
-                        self.esperados(hechos, ronda_id.as_ref().unwrap_or(&Text::default()))
-                            .len(),
+                        self.investigadores_esperados(hechos, r),
                     ),
                     carpeta_informe: informes
                         .iter()
@@ -1391,9 +1446,67 @@ impl Puerta {
         rondas
     }
 
-    /// REG-016 (D13): vuelve a la etapa Pregunta sin escribir nada y olvida lo pegado en esta ronda;
-    /// la conversación sigue.
-    pub fn abandonar_ronda(&mut self) {
+    /// REG-015: a cuántos investigadores esperaba una ronda, contados con lo suyo y no con el consejo de hoy: los que
+    /// guardó, los que recibieron la pregunta o los de su sello, menos quien salió de ella.
+    fn investigadores_esperados(&self, hechos: &[Hecho], ronda: &Hecho) -> usize {
+        let id = ronda.texto("id").cloned().unwrap_or_default();
+        let de = |tipo: &str, campo: &str| -> HashSet<String> {
+            hechos
+                .iter()
+                .filter(|h| es_de(h, tipo, &id))
+                .map(|h| cadena_de(h.texto(campo)))
+                .collect()
+        };
+        let suyos = ronda::consejo_guardado(ronda)
+            .map(|(investigadores, _)| investigadores.into_iter().collect())
+            .into_iter()
+            .chain([de("intento", "proveedorId"), de("sello", "panelSourceId")])
+            .find(|v| !v.is_empty())
+            .unwrap_or_else(|| self.pool.iter().cloned().collect());
+        let fuera = retiros(hechos, &id);
+        suyos
+            .iter()
+            .filter(|p| !fuera.contains_key(p.as_str()))
+            .count()
+    }
+
+    /// REG-018: una línea que dice que la ronda terminó y por qué.
+    fn cerrar_ronda(&mut self, motivo: &str) -> io::Result<()> {
+        self.profundidad += 1;
+        let r = (|| -> io::Result<()> {
+            let Some(ronda_id) = self.ronda_actual.clone() else {
+                return Ok(());
+            };
+            let id = Text::from(ronda_id);
+            let repetido = self.leer_registro()?.hechos.iter().any(|h| {
+                es_de(h, "cierre", &id) && h.texto("motivo").and_then(Text::as_str) == Some(motivo)
+            });
+            if repetido {
+                return Ok(());
+            }
+            let h = Hecho::nuevo(
+                "cierre",
+                &[
+                    ("id", Value::Text((self.nuevo_id)().into())),
+                    ("rondaId", Value::Text(id)),
+                    ("motivo", Value::Text(motivo.into())),
+                    ("cerradaEn", Value::Text(self.ahora().into())),
+                ],
+            )?;
+            self.escribir(&h)
+        })();
+        self.asentar(r)
+    }
+
+    /// REG-016 (D13): anota que se abandona la ronda, vuelve a la etapa Pregunta y olvida lo pegado; la conversación
+    /// sigue. Si no se puede anotar, la ronda sigue abierta: al reabrir la app volvería igual.
+    pub fn abandonar_ronda(&mut self) -> io::Result<()> {
+        self.cerrar_ronda("abandonada")?;
+        self.olvidar_ronda();
+        Ok(())
+    }
+
+    fn olvidar_ronda(&mut self) {
         self.ronda_actual = None;
         self.prompt_investigador.clear();
         self.prompt_integrador = None;
@@ -1444,6 +1557,15 @@ impl Puerta {
                     ("prompt", Value::Text(prompt.into())),
                     ("enviadaEn", Value::Text(self.ahora().into())),
                     ("semilla", Value::Text(semilla.into())),
+                    ("flujo", Value::Text(ronda::INVESTIGACION_COMPLETA.into())),
+                    ("etapas", lista_de(ronda::ETAPAS_INVESTIGACION_COMPLETA)),
+                    ("investigadores", lista_de(strs(&self.pool))),
+                    (
+                        "integrador",
+                        Value::Text(self.roles.integrador.as_str().into()),
+                    ),
+                    ("verificadores", lista_de(self.roles.verificadores())),
+                    ("redactor", Value::Text(self.roles.redactor.as_str().into())),
                 ],
             )?;
             self.escribir(&ronda)?;
@@ -1453,15 +1575,7 @@ impl Puerta {
                 &[
                     ("id", Value::Text((self.nuevo_id)().into())),
                     ("rondaId", Value::Text(id.as_str().into())),
-                    (
-                        "proveedores",
-                        Value::List(
-                            self.activos
-                                .iter()
-                                .map(|a| Value::Text(a.as_str().into()))
-                                .collect(),
-                        ),
-                    ),
+                    ("proveedores", lista_de(strs(&self.activos))),
                     (
                         "integrador",
                         Value::Text(self.roles.integrador.as_str().into()),
@@ -2127,7 +2241,7 @@ impl Puerta {
     /// de hallazgos de la ronda. No escribe nada.
     pub fn armar_integrador(&mut self) -> io::Result<ArchivoRedactor> {
         let pool = self.pool_de_la_ronda()?;
-        let (_, _, pregunta, tabla) = self.tabla_de_ronda(&strs(&pool), "integrador")?;
+        let (leido, ronda, pregunta, tabla) = self.tabla_de_ronda(&strs(&pool), "integrador")?;
         let token = (self.nuevo_id)();
         let (mut unidades, marcas) = revision_pares::marcas_intercaladas(
             &prompts::armar_archivo_integrador(&tabla.para_prompt).to_utf16(),
@@ -2142,7 +2256,15 @@ impl Puerta {
             self.sello_de_archivo(),
             self.azar_de_nombre()
         );
-        let prompt = prompts::armar_prompt_integrador(&pregunta);
+        let leyeron = {
+            let id = ronda.texto("id").cloned().unwrap_or_default();
+            dominio::salidas_vigentes_de_ronda(&leido.hechos, &id)
+                .iter()
+                .filter_map(|s| s.investigador_id.and_then(Text::as_str))
+                .filter(|i| pool.iter().any(|p| p == i))
+                .count()
+        };
+        let prompt = prompts::armar_prompt_integrador(&pregunta, leyeron, pool.len());
         let cabecera = Text::from(format!("\n\n=== ARCHIVO ADJUNTO: {nombre} ===\n"));
         Ok(ArchivoRedactor {
             prompt_completo: concatenar(&[&prompt, &cabecera, &archivo]),
@@ -2272,7 +2394,7 @@ impl Puerta {
         unidades.extend(format!("\n{marca_fin}\n").encode_utf16());
         let archivo = Text::from_utf16(&unidades);
         let nombre = format!("redactor-{}.txt", self.sello_de_archivo());
-        let prompt = prompts::armar_prompt_redactor(&pregunta);
+        let prompt = prompts::armar_prompt_redactor(&pregunta, pool.len());
         let cabecera = Text::from(format!("\n\n=== ARCHIVO ADJUNTO: {nombre} ===\n"));
         Ok(ArchivoRedactor {
             prompt_completo: concatenar(&[&prompt, &cabecera, &archivo]),
@@ -2400,13 +2522,22 @@ impl Puerta {
     /// y su PDF, y una subcarpeta con la respuesta de cada investigador. Antes comprueba las URLs
     /// de la verificación, si las hay y no se comprobaron (INF-001).
     pub fn armar_informe(&mut self, http: &dyn Http, pdf: &dyn Pdf) -> InformeArmado {
-        self.armar_informe_o_fallar(http, pdf)
-            .unwrap_or_else(|e| InformeArmado {
-                ok: false,
-                mensaje: format!("No se pudo armar el informe final: {e}"),
-                ruta: None,
-                completo: false,
-            })
+        let mut informe =
+            self.armar_informe_o_fallar(http, pdf)
+                .unwrap_or_else(|e| InformeArmado {
+                    ok: false,
+                    mensaje: format!("No se pudo armar el informe final: {e}"),
+                    ruta: None,
+                    completo: false,
+                });
+        if informe.ok
+            && let Err(e) = self.cerrar_ronda("informe")
+        {
+            informe.mensaje.push_str(&format!(
+                " No quedó anotado en el registro que la ronda terminó: {e}."
+            ));
+        }
+        informe
     }
 
     fn armar_informe_o_fallar(
@@ -2723,7 +2854,11 @@ impl Puerta {
                         .into(),
                 pegados: self.pegados_del_informe(hechos, &id),
                 avisos_captura: seccion_avisos(hechos, &id),
-                retiros: seccion_retiros(hechos, &id, &codigo_de_proveedor, self.desfase_local),
+                retiros: [
+                    seccion_retiros(hechos, &id, &codigo_de_proveedor, self.desfase_local),
+                    seccion_reemplazos(hechos, &id, &codigo_de_proveedor, self.desfase_local),
+                ]
+                .concat(),
                 semilla,
                 proveedores_cargados_incompletos: cargados
                     .filter(|c| pool.iter().any(|p| !c.iter().any(|x| x == p))),
@@ -3185,6 +3320,18 @@ pub type Contexto<'a> = &'a dyn Fn(&str) -> (Option<String>, Option<String>);
 
 fn es_de(h: &Hecho, tipo: &str, ronda: &Text) -> bool {
     h.tipo() == tipo && h.texto("rondaId") == Some(ronda)
+}
+
+/// RON-022: ese verificador entró en lugar de otro y en su panel todavía no se pegó el prompt.
+fn entro_sin_pegar(hechos: &[Hecho], ronda: &Text, verificador: &str) -> bool {
+    let ultimo = |tipo: &str, campo: &str, (otro, valor): (&str, &str)| {
+        let es = |h: &Hecho, campo, valor| h.texto(campo).and_then(Text::as_str) == Some(valor);
+        hechos
+            .iter()
+            .rposition(|h| es_de(h, tipo, ronda) && es(h, campo, verificador) && es(h, otro, valor))
+    };
+    ultimo("reemplazo", "entra", ("puesto", "verificador"))
+        > ultimo("pegado", "proveedorId", ("etapa", "verificacion"))
 }
 
 fn sin_formato_de_verificacion(l: &Lectura) -> io::Result<Option<&'static str>> {
@@ -3938,6 +4085,138 @@ impl Puerta {
         self.asentar(r)
     }
 
+    /// RON-022: los puestos que todavía no tienen su respuesta capturada, con quién los ocupa; o por qué ninguno.
+    #[allow(clippy::type_complexity)]
+    pub fn reemplazables(
+        &mut self,
+    ) -> io::Result<Result<Vec<(&'static str, String)>, &'static str>> {
+        let Some(ronda_id) = self.ronda_actual.clone() else {
+            return Ok(Err(ronda::RETIRO_SIN_RONDA));
+        };
+        let id = Text::from(ronda_id);
+        let leido = self.leer_registro()?;
+        let hay = |tipo: &str| leido.hechos.iter().any(|h| es_de(h, tipo, &id));
+        let mut puestos = Vec::new();
+        if !hay("informe-integrador") {
+            puestos.push(("integrador", self.roles.integrador.clone()));
+        }
+        for v in self.roles.verificadores() {
+            let capturado = leido.hechos.iter().any(|h| {
+                es_de(h, "salida-verificador", &id)
+                    && h.texto("verificadorId").and_then(Text::as_str) == Some(v)
+            });
+            if !capturado {
+                puestos.push(("verificador", v.into()));
+            }
+        }
+        if !hay("respuesta-redactor") {
+            puestos.push(("redactor", self.roles.redactor.clone()));
+        }
+        Ok(if puestos.is_empty() {
+            Err(ronda::REEMPLAZO_NINGUNO)
+        } else {
+            Ok(puestos)
+        })
+    }
+
+    /// RON-022: quién puede tomar el puesto de `sale`, y si la ronda puede seguir sin él. Quien verifica no integra ni
+    /// redacta, y al revés; los límites de cada página salen de las specs.
+    pub fn quien_reemplaza(&mut self, puesto: &str, sale: &str) -> io::Result<(Vec<String>, bool)> {
+        let id = Text::from(self.ronda_actual.clone().unwrap_or_default());
+        let leido = self.leer_registro()?;
+        let fuera = retiros(&leido.hechos, &id);
+        let verificadores = self.roles.verificadores();
+        let sin_limite = |p: &str| {
+            let (maximo, _) = chatcog::specs::attachments(&self.specs, p, false);
+            chatcog::specs::max_message_chars(&self.specs, p).is_none()
+                && (puesto == "verificador" || maximo != Some(0))
+                && (puesto != "redactor"
+                    || chatcog::specs::max_file_bytes(&self.specs, p).is_none())
+        };
+        let entran = datos::ids_de_la_ronda(&self.specs)
+            .into_iter()
+            .filter(|p| {
+                p != sale
+                    && !fuera.contains_key(p.as_str())
+                    && !verificadores.contains(&p.as_str())
+                    && (puesto != "verificador"
+                        || (*p != self.roles.integrador && *p != self.roles.redactor))
+                    && sin_limite(p)
+            })
+            .collect();
+        Ok((entran, puesto == "verificador" && verificadores.len() > 1))
+    }
+
+    /// RON-022: `entra` toma el puesto de `sale` o, sin nadie, la ronda sigue sin ese verificador. Solo agrega un hecho;
+    /// el prompt del puesto queda por pegar. Devuelve lo que se le dice a la persona.
+    pub fn reemplazar_en_puesto(
+        &mut self,
+        puesto: &str,
+        sale: &str,
+        entra: Option<&str>,
+        motivo: Option<String>,
+    ) -> io::Result<String> {
+        self.profundidad += 1;
+        let r = (|| -> io::Result<String> {
+            let ocupado = self
+                .reemplazables()?
+                .map_err(falla)?
+                .iter()
+                .any(|(p, quien)| *p == puesto && quien == sale);
+            if !ocupado {
+                return Err(falla(ronda::REEMPLAZO_NINGUNO));
+            }
+            let (entran, sin_nadie) = self.quien_reemplaza(puesto, sale)?;
+            if !entra.map_or(sin_nadie, |e| entran.iter().any(|p| p == e)) {
+                return Err(falla(ronda::REEMPLAZO_NO_PUEDE));
+            }
+            let id = Text::from(self.ronda_actual.clone().unwrap_or_default());
+            // Sin un motivo de la interfaz, vale la última captura fallida de ese puesto.
+            let motivo = motivo.map(Text::from).or_else(|| {
+                let leido = self.leer_registro().ok()?;
+                let h = leido.hechos.iter().rfind(|h| {
+                    es_de(h, "error-captura", &id)
+                        && h.texto("proveedorId").and_then(Text::as_str) == Some(sale)
+                        && h.texto("etapaEsperada").and_then(Text::as_str)
+                            == Some(ronda::etapa_del_puesto(puesto))
+                })?;
+                h.texto("detalle").cloned()
+            });
+            let h = Hecho::nuevo(
+                "reemplazo",
+                &[
+                    ("id", Value::Text((self.nuevo_id)().into())),
+                    ("rondaId", Value::Text(id)),
+                    ("puesto", Value::Text(puesto.into())),
+                    ("sale", Value::Text(sale.into())),
+                    (
+                        "entra",
+                        entra.map_or(Value::Null, |e| Value::Text(e.into())),
+                    ),
+                    ("motivo", opcional(motivo.as_ref())),
+                    ("reemplazadoEn", Value::Text(self.ahora().into())),
+                ],
+            )?;
+            self.escribir(&h)?;
+            self.roles.reemplazar(puesto, sale, entra.unwrap_or(""));
+            self.activos = self.consejo_cargado();
+            match puesto {
+                "integrador" => {
+                    self.prompt_integrador = None;
+                    self.marcas_integrador = None;
+                }
+                "redactor" => {
+                    self.prompt_redactor = None;
+                    self.marcas_redactor = None;
+                    self.sello_verificaciones = None;
+                }
+                _ => {}
+            }
+            Ok(ronda::reemplazo_hecho(puesto, sale, entra))
+        })();
+        self.asentar(r)
+    }
+
     /// PART-037 (C1): las partes del informe elegidas para esta ronda (el último hecho manda); None si no hay.
     pub fn partes_informe(&mut self) -> io::Result<Option<Vec<String>>> {
         let Some(ronda_id) = self.ronda_actual.clone() else {
@@ -4202,11 +4481,18 @@ impl Puerta {
                     "capturar",
                     "Capturar el informe del integrador",
                 ),
-                "verificacion" if self.prompt_verificador.is_none() => paso(
-                    "verificacion",
-                    "pegar-verificacion",
-                    "Pegar el prompt del verificador",
-                ),
+                "verificacion"
+                    if self.prompt_verificador.is_none()
+                        || self.roles.verificadores().iter().any(|v| {
+                            entro_sin_pegar(hechos, &Text::from(ronda_id.as_str()), v)
+                        }) =>
+                {
+                    paso(
+                        "verificacion",
+                        "pegar-verificacion",
+                        "Pegar el prompt del verificador",
+                    )
+                }
                 "verificacion" => paso("verificacion", "capturar", "Capturar la verificación"),
                 _ if de("respuesta-redactor", "id").next().is_some() => {
                     if self.carpeta_informe_armado().is_some() {
@@ -4465,7 +4751,10 @@ impl Puerta {
                 let pegado = de_la_etapa
                     && match etapa {
                         "integracion" => self.prompt_integrador.is_some(),
-                        "verificacion" => self.prompt_verificador.is_some(),
+                        "verificacion" => {
+                            self.prompt_verificador.is_some()
+                                && !entro_sin_pegar(hechos, &id, proveedor_id)
+                        }
                         _ => self.prompt_redactor.is_some(),
                     };
                 let (tipo, campo) = match etapa {
@@ -4542,6 +4831,50 @@ fn seccion_retiros(
             format!("{quien}{codigo} quedó fuera en la revisión de pares por decisión de quien dirigió la ronda ({hora}): los demás revisaron su respuesta, pero él no revisó la de nadie.")
         })
         .collect()
+}
+
+/// RON-022: la línea de cada cambio de puesto, para el final de «Condiciones de la ronda».
+fn seccion_reemplazos(
+    hechos: &[Hecho],
+    ronda: &Text,
+    codigo_de_proveedor: &HashMap<String, Option<String>>,
+    desfase_local: fn(SystemTime) -> i64,
+) -> Vec<String> {
+    let nombre = chatcog::specs::provider_name;
+    hechos
+        .iter()
+        .filter(|h| es_de(h, "reemplazo", ronda))
+        .map(|h| {
+            let etapa = ronda::etapa_en_frase(&cadena_de(h.texto("puesto")));
+            let sale = nombre(&cadena_de(h.texto("sale")));
+            let hora = cadena_de(h.texto("reemplazadoEn"));
+            let hora = leer_utc(&hora).map_or(hora, |t| fecha_larga(t, desfase_local(t)));
+            let entra = h.texto("entra").map(|e| cadena_de(Some(e)));
+            let mut l = match &entra {
+                Some(e) => format!("{} reemplazó a {sale} en la {etapa}", nombre(e)),
+                None => format!("La ronda siguió sin {sale} en la {etapa}"),
+            };
+            l.push_str(&format!(
+                " por decisión de quien dirigió la ronda ({hora})."
+            ));
+            if let Some(m) = h.texto("motivo") {
+                l.push_str(&format!(" Motivo: {}", con_punto(&cadena_de(Some(m)))));
+            }
+            if let Some(p) = entra.and_then(|e| codigo_de_proveedor.get(&e).cloned().flatten()) {
+                l.push_str(&format!(" También había respondido la pregunta ({p})."));
+            }
+            l
+        })
+        .collect()
+}
+
+fn con_punto(t: &str) -> String {
+    let t = t.trim();
+    if t.ends_with(['.', '?', '!', '…']) {
+        t.into()
+    } else {
+        format!("{t}.")
+    }
 }
 
 /// PART-033 (B2): los avisos de captura de la ronda para «Condiciones de la ronda», el último de cada panel y
@@ -5041,6 +5374,19 @@ pub fn no_cabe(specs: &str, id: &str, texto: &Text, revision_pares: bool) -> Opt
     })
 }
 
+/// OPE-023: por qué el archivo de la revisión de pares no se pega en la página de {id}, o None si lo lee entero.
+pub fn no_lee_el_archivo(specs: &str, id: &str, bytes: usize) -> Option<String> {
+    let limite = chatcog::specs::max_file_bytes(specs, id)?;
+    (bytes > limite).then(|| {
+        format!(
+            "{} lee hasta unos {} KB por archivo y el de esta revisión de pares pesa {} KB: no se pegó. Pégala como texto desde «Más…» o usa «Ronda…» → «Seguir sin un investigador…».",
+            chatcog::specs::provider_name(id),
+            limite / 1000,
+            bytes.div_ceil(1000)
+        )
+    })
+}
+
 /// OPE-021: por cada investigador en quien, con {pregunta}, la revisión de pares no va a caber, cuánto acortarla.
 // shortcut: sin el párrafo que nombra los archivos de las respuestas (unos 540 caracteres), que aquí todavía no
 // existen; sumarlo si a una ronda real no le cabe por él.
@@ -5070,6 +5416,7 @@ pub fn es_aviso_completo(t: &str) -> bool {
     t.starts_with("No se pegó: ")
         || t.contains(" no se pegó: la página cambió el texto")
         || t.contains(" caracteres por mensaje y este tiene ")
+        || t.contains(" KB por archivo y el de esta revisión de pares pesa ")
 }
 
 /// Solo letras y cifras, en minúsculas: lo que sobrevive a los saltos aplanados y a los textos que cada sitio agrega.
@@ -5465,7 +5812,7 @@ mod pruebas {
         let texto = String::from_utf8(lineas(&c.0, p.conversacion_actual().unwrap())).unwrap();
         let esperado = [
             r#"{"tipo":"conversacion","esquema":1,"id":"00000000-0000-4000-8000-000000000001","creadaEn":"2026-10-06T12:00:00.000Z","titulo":null,"esPrueba":false}"#,
-            r#"{"tipo":"ronda","esquema":1,"id":"00000000-0000-4000-8000-000000000003","conversacionId":"00000000-0000-4000-8000-000000000001","indice":0,"prompt":"¿Pregunta?","enviadaEn":"2026-10-06T12:00:00.000Z","semilla":"00000000-0000-4000-8000-000000000002"}"#,
+            r#"{"tipo":"ronda","esquema":1,"id":"00000000-0000-4000-8000-000000000003","conversacionId":"00000000-0000-4000-8000-000000000001","indice":0,"prompt":"¿Pregunta?","enviadaEn":"2026-10-06T12:00:00.000Z","semilla":"00000000-0000-4000-8000-000000000002","flujo":"investigacion-completa","etapas":["investigacion","revision-pares","integracion","verificacion","redaccion"],"investigadores":["chatgpt","gemini","claude","grok","mistral","kimi","perplexity"],"integrador":"deepseek","verificadores":["glm","qwen"],"redactor":"deepseek"}"#,
             r#"{"tipo":"condicion-proveedores-cargados","esquema":1,"id":"00000000-0000-4000-8000-000000000004","rondaId":"00000000-0000-4000-8000-000000000003","proveedores":["chatgpt","gemini","claude","grok","mistral","glm","kimi","qwen","deepseek","perplexity"],"integrador":"deepseek","registradoEn":"2026-10-06T12:00:00.000Z"}"#,
             "",
         ]
@@ -5795,7 +6142,7 @@ mod pruebas {
     }
 
     #[test]
-    fn abandonar_la_ronda_vuelve_a_la_pregunta_sin_tocar_el_registro() {
+    fn abandonar_la_ronda_vuelve_a_la_pregunta_y_queda_en_el_registro() {
         let c = Carpeta::nueva("abandonar");
         let mut p = nueva_puerta(&c.0);
         let abandonada = p.abrir_ronda("la primera").unwrap();
@@ -5803,14 +6150,29 @@ mod pruebas {
         let conversacion = p.conversacion_actual().unwrap().to_string();
         let antes = lineas(&c.0, &conversacion);
 
-        p.abandonar_ronda();
+        // REG-018: si el cierre no se puede escribir, la ronda sigue abierta.
+        p.conversacion_actual = Some("a/b".into());
+        assert!(p.abandonar_ronda().is_err());
+        assert_eq!(p.ronda_actual(), Some(abandonada.as_str()));
+        p.conversacion_actual = Some(conversacion.clone());
+
+        p.abandonar_ronda().unwrap();
         assert_eq!(p.ronda_actual(), None);
-        assert_eq!(lineas(&c.0, &conversacion), antes);
+        let despues = lineas(&c.0, &conversacion);
+        assert!(despues.starts_with(&antes));
+        let agregado = String::from_utf8(despues[antes.len()..].to_vec()).unwrap();
+        assert_eq!(agregado.lines().count(), 1);
+        assert!(
+            agregado.starts_with(r#"{"tipo":"cierre","#)
+                && agregado
+                    .contains(r#""motivo":"abandonada","cerradaEn":"2026-10-06T12:00:00.000Z"}"#),
+            "{agregado}"
+        );
 
-        let mut reabierta = nueva_puerta(&c.0);
-        reabierta.restaurar_ronda_activa();
-        assert_eq!(reabierta.ronda_actual(), Some(abandonada.as_str()));
-
+        // REG-016: reabierta la app no vuelve, y la siguiente va en la misma conversación con el índice que sigue.
+        let mut p = puerta_con_ids_desde(&c.0, 1000);
+        p.restaurar_ronda_activa();
+        assert_eq!(p.ronda_actual(), None);
         let nueva = p.abrir_ronda("la segunda").unwrap();
         assert_eq!(p.conversacion_actual(), Some(conversacion.as_str()));
         let hechos = registro::leer_archivo(&c.0, &conversacion).unwrap().hechos;
@@ -5845,7 +6207,7 @@ mod pruebas {
         assert!(p.rondas_anteriores().is_empty());
         let primera = p.abrir_ronda("¿Primera pregunta?").unwrap();
         let informe = crear_informe(&c.0, "2026-10-06 0900 primera", &primera);
-        p.abandonar_ronda();
+        p.abandonar_ronda().unwrap();
         let segunda = p.abrir_ronda("¿Segunda pregunta?").unwrap();
         let conversacion = p.conversacion_actual().unwrap().to_string();
         // Un sello en la segunda la lleva a revisión de pares; la etapa sale del registro.
@@ -9097,7 +9459,7 @@ Ronda: r{i}
         let prompt = p.armar_prompt_integrador().unwrap();
         p.integrador_pegado(prompt);
         assert_eq!(p.paso_siguiente().unwrap().accion, "capturar");
-        p.abandonar_ronda();
+        p.abandonar_ronda().unwrap();
         assert_eq!(p.paso_siguiente().unwrap().accion, "pegar-pregunta");
         assert!(p.prompt_investigador.is_empty());
         assert_eq!(
@@ -9584,6 +9946,382 @@ sobre la dosis? Mostrar más"
             assert!(!t.contains("| Kimi |") && !t.contains("**Kimi**"), "{t}");
             assert!(t.contains("cómo se relacionan seis respuestas entre sí"));
         }
+    }
+
+    // ------------------------------------------------------------ PART-081: la ronda guarda su consejo
+
+    /// Otra Puerta sobre el mismo registro, con otro consejo en Ajustes.
+    fn con_otro_consejo(c: &Path) -> Puerta {
+        let mut q = puerta_con_ids_desde(c, 1000);
+        q.pool = ["claude", "deepseek"].map(String::from).to_vec();
+        q.roles = RolesElegidos::new("gemini", "mistral", "kimi", "gemini");
+        q.activos = q.consejo_cargado();
+        q
+    }
+
+    /// El registro como lo dejaba la 0.3.5: la ronda, sin su consejo.
+    fn como_la_0_3_5(c: &Path, p: &Puerta) {
+        let ruta = registro::ruta_archivo(c, p.conversacion_actual().unwrap());
+        let t = fs::read_to_string(&ruta).unwrap();
+        let (antes, resto) = t.split_once(r#","flujo":"#).unwrap();
+        let (_, despues) = resto.split_once("}\n").unwrap();
+        fs::write(&ruta, format!("{antes}}}\n{despues}")).unwrap();
+    }
+
+    /// RON-021: reabierta la app con otro consejo en Ajustes, la ronda sigue con el suyo: misma etapa, mismo paso y
+    /// mismos paneles.
+    #[test]
+    fn la_ronda_abierta_sigue_con_su_consejo_aunque_cambie_ajustes() {
+        let c = Carpeta::nueva("consejo-propio");
+        let (mut p, _) = ronda_hasta_la_integracion(&c.0);
+        let mut q = con_otro_consejo(&c.0);
+        let ajustes = q.consejo();
+        assert_ne!(ajustes, p.consejo());
+        q.restaurar_ronda_activa();
+        assert_eq!(q.consejo(), p.consejo());
+        assert_eq!(q.activos, p.activos);
+        assert_eq!(q.paso_siguiente().unwrap(), p.paso_siguiente().unwrap());
+        for id in pool_puerta() {
+            assert_eq!(q.estado_de_panel(&id).unwrap(), "capturado", "{id}");
+        }
+        assert_eq!(q.estado_de_panel("claude").unwrap(), "capturado");
+
+        // Abandonada, vale el de Ajustes: sin reabrir la app y reabriéndola.
+        let (pool, roles) = ajustes.clone();
+        assert_eq!(q.usar_consejo(pool.clone(), roles.clone()), p.consejo());
+        q.abandonar_ronda().unwrap();
+        assert_eq!(q.usar_consejo(pool, roles), ajustes);
+        let mut r = con_otro_consejo(&c.0);
+        r.restaurar_ronda_activa();
+        assert_eq!((r.ronda_actual(), r.consejo()), (None, ajustes.clone()));
+        assert_eq!(q.activos, r.activos);
+        q.abrir_ronda("¿Otra?").unwrap();
+        let hechos = hechos_de(&c.0, &q);
+        let ultima = de_tipo(&hechos, "ronda").last().unwrap();
+        assert_eq!(ronda::consejo_guardado(ultima), Some(ajustes));
+    }
+
+    /// Una ronda de la 0.3.5 no trae su consejo: sigue con el de Ajustes, y su etapa, paso y estados son los de siempre.
+    #[test]
+    fn una_ronda_de_la_0_3_5_se_restaura_igual() {
+        for (caso, etapa, accion) in [
+            ("integracion", "integracion", "pegar-integrador"),
+            ("redaccion", "redaccion", "pegar-redactor"),
+        ] {
+            let c = Carpeta::nueva(&format!("ronda-0-3-5-{caso}"));
+            let p = if caso == "integracion" {
+                ronda_hasta_la_integracion(&c.0).0
+            } else {
+                ronda_hasta_la_redaccion(&c.0)
+            };
+            como_la_0_3_5(&c.0, &p);
+            let mut q = reabierta(&c.0);
+            assert_eq!(q.ronda_actual(), p.ronda_actual());
+            let paso = q.paso_siguiente().unwrap();
+            assert_eq!((paso.etapa, paso.accion), (etapa, accion));
+            for id in pool_puerta() {
+                assert_eq!(q.estado_de_panel(&id).unwrap(), "capturado", "{id}");
+            }
+            assert_eq!(q.estado_de_panel("deepseek").unwrap(), "por-pegar");
+            // Con otro consejo en Ajustes, los investigadores de su Historial salen de su sello.
+            let mut otra = con_otro_consejo(&c.0);
+            let consejo = otra.consejo();
+            otra.restaurar_ronda_activa();
+            assert_eq!(otra.consejo(), consejo);
+            assert_eq!(otra.rondas_anteriores()[0].etapa, etapa);
+        }
+    }
+
+    /// REG-015: el Historial cuenta con los investigadores de cada ronda, no con el consejo de hoy.
+    #[test]
+    fn el_historial_no_cambia_de_etapa_al_cambiar_el_consejo() {
+        for vieja in [false, true] {
+            let c = Carpeta::nueva(&format!("historial-consejo-{vieja}"));
+            let p = ronda_sin_la_revision_de(&c.0, "claude");
+            if vieja {
+                como_la_0_3_5(&c.0, &p);
+            }
+            // Falta una revisión de siete: con un consejo de dos, sigue en la revisión de pares.
+            assert_eq!(
+                con_otro_consejo(&c.0).rondas_anteriores()[0].etapa,
+                "revision-pares",
+                "vieja: {vieja}"
+            );
+        }
+    }
+
+    /// REG-014: la ronda que vuelve es la de la conversación más nueva que tenga una; las demás solo dan su primera
+    /// línea, y una primera línea que no es la conversación se busca en el archivo entero.
+    #[test]
+    fn restaurar_elige_la_conversacion_mas_nueva_con_ronda() {
+        let c = Carpeta::nueva("restaurar-varias");
+        for (id, creada, con_ronda) in [
+            ("a", "2026-10-01T12:00:00.000Z", true),
+            ("b", "2026-10-03T12:00:00.000Z", true),
+            ("c", "2026-10-05T12:00:00.000Z", false),
+            ("d", "2026-10-02T12:00:00.000Z", true),
+        ] {
+            let conversacion = [("id", id), ("creadaEn", creada)];
+            let ronda = [
+                ("id", &*format!("r-{id}")),
+                ("conversacionId", id),
+                ("indice", "4"),
+                ("prompt", "¿?"),
+                ("enviadaEn", creada),
+                ("semilla", "s"),
+            ];
+            // En «b», la conversación no es la primera línea.
+            if id == "b" {
+                agregar(&c.0, id, "ronda", &ronda);
+            }
+            agregar(&c.0, id, "conversacion", &conversacion);
+            if con_ronda && id != "b" {
+                agregar(&c.0, id, "ronda", &ronda);
+            }
+        }
+        let mut p = nueva_puerta(&c.0);
+        p.restaurar_ronda_activa();
+        assert_eq!(
+            (p.conversacion_actual(), p.ronda_actual(), p.indice_ronda),
+            (Some("b"), Some("r-b"), 5)
+        );
+    }
+
+    /// REG-018: el informe cierra la ronda una sola vez, y al reabrir la app se la sigue viendo.
+    #[test]
+    fn el_informe_cierra_la_ronda_una_sola_vez() {
+        let c = Carpeta::nueva("cierre-informe");
+        let mut p = ronda_hasta_la_redaccion(&c.0);
+        informe_de(&mut p);
+        informe_de(&mut p);
+        let hechos = hechos_de(&c.0, &p);
+        let motivos: Vec<_> = de_tipo(&hechos, "cierre").map(|h| s(h, "motivo")).collect();
+        assert_eq!(motivos, [Some("informe")]);
+        assert_eq!(reabierta(&c.0).ronda_actual(), p.ronda_actual());
+    }
+
+    // ------------------------------------------------------------ PART-082: reemplazar en un puesto
+
+    /// RON-022: cae el integrador; quien entra también investigó. El prompt queda por pegar, la app reabierta lo sabe y
+    /// el informe lo dice con su P.
+    #[test]
+    fn reemplazar_al_integrador_deja_su_prompt_por_pegar_y_el_informe_lo_dice() {
+        let c = Carpeta::nueva("reemplazo-integrador");
+        let (mut p, lotes) = ronda_hasta_la_integracion(&c.0);
+        p.desfase_local = |_| -3 * 3600;
+        assert_eq!(
+            p.reemplazables().unwrap().unwrap(),
+            [
+                ("integrador", "deepseek".to_string()),
+                ("verificador", "glm".into()),
+                ("verificador", "qwen".into()),
+                ("redactor", "deepseek".into()),
+            ]
+        );
+        let prompt = p.armar_prompt_integrador().unwrap();
+        p.integrador_pegado(prompt);
+        assert_eq!(p.paso_siguiente().unwrap().accion, "capturar");
+        assert_eq!(
+            p.reemplazar_en_puesto(
+                "integrador",
+                "deepseek",
+                Some("claude"),
+                Some("no respondió".into())
+            )
+            .unwrap(),
+            "Claude reemplaza a DeepSeek en la integración. El cambio queda en el registro."
+        );
+        assert_eq!(p.paso_siguiente().unwrap().accion, "pegar-integrador");
+        assert_eq!(p.estado_de_panel("claude").unwrap(), "por-pegar");
+
+        let mut q = reabierta(&c.0);
+        q.desfase_local = |_| -3 * 3600;
+        assert_eq!(q.consejo(), p.consejo());
+        assert_eq!(q.consejo().1.integrador, "claude");
+        assert_eq!(q.consejo().1.redactor, "deepseek", "deja solo ese puesto");
+
+        let prompt = q.armar_prompt_integrador().unwrap();
+        q.integrador_pegado(prompt);
+        let mut l = lectura(registro::pruebas::campo(&lotes, "integradorCompleto"));
+        l.id = "claude".into();
+        q.registrar_capturas(&[l], &confirmada).unwrap();
+        assert_eq!(q.paso_siguiente().unwrap().etapa, "verificacion");
+        assert!(
+            !q.reemplazables()
+                .unwrap()
+                .unwrap()
+                .iter()
+                .any(|(p, _)| *p == "integrador"),
+            "un puesto con su respuesta ya no se reemplaza"
+        );
+        let codigo = p_del_sello(&c.0, &q)["claude"].clone();
+        let t = informe_de(&mut q);
+        assert!(t.contains(&format!("Claude reemplazó a DeepSeek en la integración por decisión de quien dirigió la ronda (6 de octubre de 2026, 09:00). Motivo: no respondió. También había respondido la pregunta ({codigo}).")), "{t}");
+        assert!(t.contains(&format!("| {codigo} | Claude |")), "{t}");
+    }
+
+    /// RON-022: cambia un verificador con el otro ya capturado: solo el nuevo queda por pegar, y con las dos la ronda
+    /// pasa a la redacción. Seguir sin uno se puede mientras quede otro.
+    #[test]
+    fn reemplazar_a_un_verificador_no_toca_al_otro() {
+        for entra in [Some("gemini"), None] {
+            let c = Carpeta::nueva(&format!("reemplazo-verificador-{}", entra.is_some()));
+            let (mut p, lotes) = ronda_hasta_la_integracion(&c.0);
+            let prompt = p.armar_prompt_integrador().unwrap();
+            p.integrador_pegado(prompt);
+            p.registrar_capturas(
+                &[lectura(registro::pruebas::campo(
+                    &lotes,
+                    "integradorCompleto",
+                ))],
+                &confirmada,
+            )
+            .unwrap();
+            let prompt = p.armar_prompt_verificador().unwrap();
+            for v in ["glm", "qwen"] {
+                p.registrar_pegado("verificacion", v, &prompt, None, false)
+                    .unwrap();
+            }
+            p.verificador_pegado(prompt);
+            let verificaciones = lote(&lotes, "verificador");
+            let (de_glm, de_qwen): (Vec<_>, Vec<_>) =
+                verificaciones.into_iter().partition(|l| l.id == "glm");
+            p.registrar_capturas(&de_glm, &confirmada).unwrap();
+            assert_eq!(
+                p.reemplazables().unwrap().unwrap()[0],
+                ("verificador", "qwen".to_string())
+            );
+            p.reemplazar_en_puesto("verificador", "qwen", entra, None)
+                .unwrap();
+            assert_eq!(p.estado_de_panel("glm").unwrap(), "capturado");
+            if let Some(e) = entra {
+                assert_eq!(p.estado_de_panel(e).unwrap(), "por-pegar");
+                assert_eq!(p.paso_siguiente().unwrap().accion, "pegar-verificacion");
+                let prompt = p.armar_prompt_verificador().unwrap();
+                p.registrar_pegado("verificacion", e, &prompt, None, false)
+                    .unwrap();
+                p.verificador_pegado(prompt);
+                assert_eq!(p.estado_de_panel(e).unwrap(), "pegado");
+                assert_eq!(p.paso_siguiente().unwrap().accion, "capturar");
+                let l = Lectura {
+                    id: e.into(),
+                    ..de_qwen[0].clone()
+                };
+                p.registrar_capturas(&[l], &confirmada).unwrap();
+            } else {
+                assert!(!p.quien_reemplaza("verificador", "glm").unwrap().1);
+            }
+            assert_eq!(p.paso_siguiente().unwrap().etapa, "redaccion");
+            assert_eq!(reabierta(&c.0).paso_siguiente().unwrap().etapa, "redaccion");
+            let t = informe_de(&mut p);
+            let linea = match entra {
+                Some(_) => "Gemini reemplazó a Qwen en la verificación por decisión",
+                None => "La ronda siguió sin Qwen en la verificación por decisión",
+            };
+            assert!(t.contains(linea), "{t}");
+            assert!(!t.contains("Motivo:"));
+        }
+    }
+
+    /// RON-022: quién puede entrar sale de los datos y de los puestos; lo que no se puede no escribe nada.
+    #[test]
+    fn quien_puede_entrar_en_cada_puesto() {
+        let c = Carpeta::nueva("reemplazo-quien");
+        let mut p = nueva_puerta(&c.0);
+        assert_eq!(p.reemplazables().unwrap(), Err(ronda::RETIRO_SIN_RONDA));
+        p.abrir_ronda("¿Pregunta de prueba?").unwrap();
+        p.retirar_investigador("kimi").unwrap();
+        let quien = |p: &mut Puerta, puesto: &str, sale: &str| {
+            let (mut v, sin) = p.quien_reemplaza(puesto, sale).unwrap();
+            v.sort();
+            (v.join(" "), sin)
+        };
+        // Sin Kimi (quedó fuera), Consensus (límite por mensaje) ni los verificadores; al integrador y al redactor les
+        // llegan archivos, así que Perplexity tampoco; el redactor lee el archivo más grande, así que DeepSeek tampoco.
+        assert_eq!(
+            quien(&mut p, "integrador", "deepseek"),
+            ("chatgpt claude gemini grok mistral muse".into(), false)
+        );
+        assert_eq!(
+            quien(&mut p, "redactor", "claude"),
+            ("chatgpt gemini grok mistral muse".into(), false)
+        );
+        // Quien integra y redacta no verifica.
+        assert_eq!(
+            quien(&mut p, "verificador", "glm"),
+            (
+                "chatgpt claude gemini grok mistral muse perplexity".into(),
+                true
+            )
+        );
+        let antes = hechos_de(&c.0, &p).len();
+        for (puesto, sale, entra) in [
+            ("integrador", "deepseek", None),
+            ("integrador", "claude", Some("grok")),
+            ("integrador", "deepseek", Some("glm")),
+            ("verificador", "glm", Some("deepseek")),
+            ("verificador", "glm", Some("consensus")),
+            ("redactor", "deepseek", Some("kimi")),
+        ] {
+            assert!(
+                p.reemplazar_en_puesto(puesto, sale, entra, None).is_err(),
+                "{puesto} {sale} {entra:?}"
+            );
+        }
+        assert_eq!(hechos_de(&c.0, &p).len(), antes);
+        p.reemplazar_en_puesto("verificador", "glm", None, None)
+            .unwrap();
+        assert!(
+            p.reemplazar_en_puesto("verificador", "qwen", None, None)
+                .is_err(),
+            "siempre queda un verificador"
+        );
+    }
+
+    /// PART-083: el integrador y el redactor leen cuántos sistemas hubo de verdad.
+    #[test]
+    fn los_prompts_dicen_cuantas_respuestas_hay() {
+        let c = Carpeta::nueva("prompts-cantidad");
+        let mut p = ronda_sin_la_revision_de(&c.0, "claude");
+        p.retirar_investigador("claude").unwrap();
+        let t = p.armar_prompt_integrador().unwrap();
+        let t = t.to_string_lossy();
+        // Siete respuestas; Claude no entregó su revisión.
+        assert!(t.contains("6 sistemas leyeron"), "{t}");
+        assert!(t.contains("P1 a P7 y I1 a I7"), "{t}");
+        assert!(!t.contains("{{"), "{t}");
+    }
+
+    /// PART-083: con ocho investigadores, el informe y la revisión de pares dicen ocho y siete.
+    #[test]
+    fn el_informe_y_la_revision_de_pares_dicen_cuantas_respuestas_hubo() {
+        let c = Carpeta::nueva("ocho-respuestas");
+        let mut p = nueva_puerta(&c.0);
+        p.pool.push("deepseek".into());
+        p.abrir_ronda("¿Pregunta de prueba?").unwrap();
+        let ocho: Vec<Lectura> = p.pool.iter().map(|id| x400(id)).collect();
+        p.registrar_capturas(&ocho, &indeterminada).unwrap();
+        let t = p.armar_revision_pares("claude", false).unwrap().texto;
+        assert!(t.to_string_lossy().contains("LAS 7 RESPUESTAS:"));
+        let t = informe_de(&mut p);
+        assert!(
+            t.contains("cómo se relacionan ocho respuestas entre sí"),
+            "{t}"
+        );
+    }
+
+    /// OPE-023: el archivo que la página no lee entero no se pega, y el aviso ya dice todo.
+    #[test]
+    fn el_archivo_que_la_pagina_no_lee_entero_se_avisa() {
+        let specs = &datos::SPECS_JSON;
+        assert_eq!(no_lee_el_archivo(specs, "deepseek", 90_000), None);
+        assert_eq!(no_lee_el_archivo(specs, "chatgpt", 900_000), None);
+        let no = no_lee_el_archivo(specs, "deepseek", 90_001).unwrap();
+        assert_eq!(
+            no,
+            "DeepSeek lee hasta unos 90 KB por archivo y el de esta revisión de pares pesa 91 KB: no se pegó. Pégala como texto desde «Más…» o usa «Ronda…» → «Seguir sin un investigador…»."
+        );
+        assert!(es_aviso_completo(&no));
     }
 
     /// AC4: nunca quedan menos de dos investigadores, y cuando no se ofrece se dice por qué.

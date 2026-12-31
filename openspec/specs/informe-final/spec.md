@@ -118,6 +118,13 @@ Propósito: armar desde el registro un informe trazable en Markdown y PDF tamañ
 - Prueba: automática — nucleo: un informe con archivos del redactor; vivo: la respuesta de GLM medida en el perfil de prueba (J1).
 - Plataforma: ambas
 
+### INF-017 · Lo que pasó con los puestos y cuántas respuestas hubo (PART-082 y PART-083)
+- Qué hace: por cada reemplazo, una línea al final de «Condiciones de la ronda» dice quién entró, a quién reemplazó, en qué etapa, a qué hora, el motivo si se conoce y su P si también había respondido; o que la ronda siguió sin ese verificador. «Lo que este informe no dice» cuenta las respuestas que hubo de verdad.
+- Condición y resultado observable: «Claude reemplazó a DeepSeek en la integración por decisión de quien dirigió la ronda (…). Motivo: no respondió. También había respondido la pregunta (P3).»
+- Fuente: mejora 2 y defecto 1 del diseño de los flujos, aprobados por Juan el 2026-12-31.
+- Prueba: automática — nucleo.
+- Plataforma: ambas
+
 ## Invariantes
 
 ### INV-INF-001 · Un informe nunca se sobrescribe

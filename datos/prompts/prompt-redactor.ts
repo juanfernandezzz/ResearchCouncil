@@ -4,7 +4,7 @@
  * ------------------------------------------------------------------------
  * MÓDULO SELLADO, mismo motivo que `prompt-revision-pares.ts`: cero imports. El
  * texto de la plantilla es LITERAL — aprobado por Juan — y sólo se sustituye
- * `{{PREGUNTA}}`, con `split/join` (nunca `replace`: la pregunta es texto de
+ * `{{PREGUNTA}}` y `{{N}}`, con `split/join` (nunca `replace`: la pregunta es texto de
  * usuario, no un patrón).
  *
  * El material va en un archivo adjunto, no en el prompt: medido en una ronda
@@ -13,7 +13,7 @@
  * las marcas de integridad las intercala quien llama.
  */
 
-const PLANTILLA = `Vas a escribir la respuesta a una pregunta de investigacion. No partes de cero: siete sistemas ya la respondieron, otros sistemas compararon esas respuestas entre si, un sistema escribio un analisis de esa comparacion y dos o tres sistemas, por separado, buscaron fuentes para lo mas importante. Todo ese material esta en el archivo de texto adjunto a este mensaje. Tu tarea es usarlo para entregar exactamente lo que la pregunta pide.
+const PLANTILLA = `Vas a escribir la respuesta a una pregunta de investigacion. No partes de cero: {{N}} sistemas ya la respondieron, otros sistemas compararon esas respuestas entre si, un sistema escribio un analisis de esa comparacion y de uno a tres sistemas, por separado, buscaron fuentes para lo mas importante. Todo ese material esta en el archivo de texto adjunto a este mensaje. Tu tarea es usarlo para entregar exactamente lo que la pregunta pide.
 
 LA PREGUNTA ORIGINAL FUE:
 
@@ -37,9 +37,9 @@ QUE CONTIENE EL ARCHIVO
 
 Cuatro partes, en este orden:
 INFORME: el analisis de la comparacion. Dice en que coinciden las respuestas, en que discrepan, que no trae ninguna, que haria falta para resolver cada discrepancia y que conviene rescatar.
-VERIFICACIONES: dos o tres sistemas verificaron, por separado y sin verse entre si, la correspondencia con la fuente de lo mas importante del informe. Vienen como VERIFICACION A, VERIFICACION B y, si hubo un tercer sistema, VERIFICACION C. Cada linea CONFIRMA, CONTRADICE o NO_ENCONTRADA se refiere a un hallazgo H## y dice de que tipo es la fuente: OFICIAL, PRIMARIA, ACADEMICA o SECUNDARIA. Las letras son arbitrarias, su orden cambia en cada ronda, y no sabes que sistema hizo cada una. Cualquiera puede venir vacia si ese sistema no busco nada.
+VERIFICACIONES: de uno a tres sistemas verificaron, por separado y sin verse entre si, la correspondencia con la fuente de lo mas importante del informe. Vienen como VERIFICACION A y, si hubo mas sistemas, VERIFICACION B y VERIFICACION C. Cada linea CONFIRMA, CONTRADICE o NO_ENCONTRADA se refiere a un hallazgo H## y dice de que tipo es la fuente: OFICIAL, PRIMARIA, ACADEMICA o SECUNDARIA. Las letras son arbitrarias, su orden cambia en cada ronda, y no sabes que sistema hizo cada una. Cualquiera puede venir vacia si ese sistema no busco nada.
 HALLAZGOS: la tabla de hallazgos H## que el informe y las verificaciones citan, con las respuestas P# que sostienen cada uno.
-RESPUESTAS: las siete respuestas completas, P1 a P7, con sus fuentes.
+RESPUESTAS: las {{N}} respuestas completas, P1 a P{{N}}, con sus fuentes.
 
 DE DONDE SALE CADA COSA QUE ESCRIBAS
 
@@ -69,11 +69,12 @@ Al final, una seccion PENDIENTE con lo que la pregunta pedia y este material no 
 
 UNA COSA MAS
 
-No sabes que sistema produjo cada respuesta ni cual hizo cada verificacion, y no necesitas saberlo. Los identificadores P1 a P7 y las letras de las verificaciones son arbitrarios y cambian en cada ronda.`;
+No sabes que sistema produjo cada respuesta ni cual hizo cada verificacion, y no necesitas saberlo. Los identificadores P1 a P{{N}} y las letras de las verificaciones son arbitrarios y cambian en cada ronda.`;
 
 /** El prompt del redactor: la plantilla literal con la pregunta sustituida. */
-export function armarPromptRedactor(pregunta: string): string {
-  return PLANTILLA.split("{{PREGUNTA}}").join(pregunta);
+export function armarPromptRedactor(pregunta: string, respuestas: number): string {
+  // La pregunta va al final: es texto de usuario y no se vuelve a sustituir.
+  return PLANTILLA.split("{{N}}").join(String(respuestas)).split("{{PREGUNTA}}").join(pregunta);
 }
 
 /** Lo que va en el archivo, ya en texto: cada parte la arma quien llama. */

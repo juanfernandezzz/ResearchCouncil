@@ -7,3 +7,6 @@ Una casilla por parte. Cada una se marca cuando su evidencia está en PLAN_EVIDE
 - [x] PART-076 · Si un investigador deja de responder, la persona sigue la ronda sin él, y el informe lo dice. Plan: plans/PART76_PLAN.ai.md
 - [ ] PART-075 · Consensus es el séptimo investigador: recibe la pregunta y la revisión de pares como su página permite, y la suya llega a los demás sin decir de quién es. Plan: plans/PART75_PLAN.ai.md
 - [ ] PART-077 · La app, el instalador y el README llevan el ícono que eligió Juan, y las reglas del repo dicen cómo se trabaja desde los hilos del proyecto. Va en el PR del lote 1. Plan: plans/PART77_PLAN.ai.md
+- [ ] PART-081 · Cada ronda guarda con qué consejo se abrió, y un consejo nuevo se aplica sin reabrir la app. Plan: plans/PART81_PLAN.ai.md
+- [ ] PART-082 · Si falla quien integra, verifica o redacta, la persona lo reemplaza y la ronda sigue. Plan: plans/PART82_PLAN.ai.md
+- [ ] PART-083 · El informe, los prompts y los avisos dicen cuántas respuestas hubo de verdad. Plan: plans/PART83_PLAN.ai.md

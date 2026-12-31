@@ -839,10 +839,13 @@ pub fn armar(input: &InformeFinalInput) -> Text {
     for l in &input.retiros {
         partes.extend(["".into(), Text::from(l.as_str())]);
     }
-    // RON-020: son siete, menos quien salió de la ronda sin haber respondido.
     let respuestas = match input.condiciones.len() {
-        n @ 2..=6 if !input.retiros.is_empty() => ["dos", "tres", "cuatro", "cinco", "seis"][n - 2],
-        _ => "siete",
+        n @ 2..=12 => [
+            "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once",
+            "doce",
+        ][n - 2]
+            .to_string(),
+        n => n.to_string(),
     };
     partes.extend([
         "".into(),

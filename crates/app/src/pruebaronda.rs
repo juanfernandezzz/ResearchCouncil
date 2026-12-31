@@ -485,6 +485,11 @@ pub async fn correr(i: Rc<Interfaz>, salida: &Path) -> i32 {
         let r = seguir_sin_un_investigador(&mut a, &i).await;
         a.grupo("seguir sin un investigador", r);
     }
+    marca("reemplazar en un puesto");
+    if listo_para(&mut a, &i, "reemplazar en un puesto").await {
+        let r = reemplazar_en_un_puesto(&mut a, &i).await;
+        a.grupo("reemplazar en un puesto", r);
+    }
     marca("límite de una página");
     if listo_para(&mut a, &i, "límite de caracteres de una página").await {
         let r = limite_de_una_pagina(&mut a, &i).await;
@@ -1368,16 +1373,23 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         &format!("la ronda sigue abierta: {sigue}"),
     );
 
-    // Abandonar la ronda (D13): vuelve a Pregunta sin escribir nada.
+    // Abandonar la ronda (D13): vuelve a Pregunta y lo anota en una línea (REG-018).
     let lineas_antes = lineas_del_registro(i).await;
     i.dialogo_abandonar();
     ui.invoke_dialogo_aceptar();
     hasta(10, || paso() == "Pegar la pregunta en los paneles").await;
     let lineas_despues = lineas_del_registro(i).await;
+    let h = hechos(i).await;
+    let cierre = h.last().filter(|x| {
+        x.tipo() == "cierre"
+            && texto_de(x, "rondaId") == antes
+            && texto_de(x, "motivo").as_deref() == Some("abandonada")
+    });
     a.anotar(
         ronda_actual(i).await.is_none()
             && paso() == "Pegar la pregunta en los paneles"
-            && lineas_despues == lineas_antes,
+            && cierre.is_some()
+            && lineas_despues == lineas_antes + 1,
         "abandonar la ronda",
         &format!(
             "\"{}\"; líneas del registro {lineas_antes} → {lineas_despues}",
@@ -3094,8 +3106,8 @@ async fn roles(
     Ok(())
 }
 
-/// Una ronda nueva con esos investigadores y dos verificadores; dice si abrió sus paneles.
-async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+/// Guarda en Ajustes esos investigadores, con dos verificadores, y vuelve a la Ronda.
+async fn guardar_consejo(i: &Rc<Interfaz>, ids: &[&str]) {
     let ui = &i.ui;
     let idx = |id: &str| {
         i.ids_op
@@ -3109,8 +3121,17 @@ async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
     ui.set_idx_verificador2(idx("qwen"));
     ui.set_idx_verificador3(0);
     ui.set_idx_redactor(idx("deepseek"));
+    ui.invoke_ir("ajustes".into());
     ui.invoke_guardar();
-    ui.invoke_empezar();
+    ui.invoke_ir("ronda".into());
+    esperar(500).await;
+    hasta(30, || !ui.get_ocupado()).await;
+}
+
+/// Una ronda nueva con ese consejo, sin reabrir la app (RON-021); dice si abrió sus paneles.
+async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+    let ui = &i.ui;
+    guardar_consejo(i, ids).await;
     if ronda_actual(i).await.is_some() {
         i.dialogo_abandonar();
         ui.invoke_dialogo_aceptar();
@@ -3220,7 +3241,30 @@ async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Resul
     let resultado = || ui.get_resultado().to_string();
     let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
     let tres = ["chatgpt", "gemini", "claude"];
-    let abiertos = empezar_sin_tercero(i, &["chatgpt", "gemini", "claude", "grok"]).await;
+    // RON-021: con una ronda abierta, guardar otro consejo no la cambia; al abandonarla se aplica, con el mismo núcleo y
+    // sin reabrir la app.
+    let vigente = || {
+        let r = i.ronda.borrow().clone();
+        r.map(|r| (Rc::as_ptr(&r.nucleo), r.investigadores.clone()))
+    };
+    let cuatro = ["chatgpt", "gemini", "claude", "grok"];
+    let abierta = ronda_actual(i).await.is_some();
+    let antes = vigente();
+    guardar_consejo(i, &cuatro).await;
+    let con_ronda = vigente();
+    let abiertos = empezar_sin_tercero(i, &cuatro).await;
+    let despues = vigente();
+    a.anotar(
+        abierta
+            && antes.is_some()
+            && con_ronda == antes
+            && despues == antes.as_ref().map(|(n, _)| (*n, cuatro.map(String::from).to_vec()))
+            && ui.get_titulo_investigadores() == "Investigación (4)",
+        "el consejo guardado se aplica al abandonar la ronda, sin reabrir la app",
+        &format!(
+            "ronda abierta {abierta}; antes {antes:?}; guardado con la ronda abierta {con_ronda:?}; después {despues:?}"
+        ),
+    );
     let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
     a.anotar(
         abiertos && motivo.as_deref() == Some(t::RETIRO_SIN_RONDA),
@@ -3332,6 +3376,252 @@ async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Resul
     Ok(())
 }
 
+/// Elige ese puesto y después quién entra, con los dos diálogos; devuelve lo que ofreció cada uno y si quedó hecho.
+async fn reemplazar(
+    i: &Rc<Interfaz>,
+    puesto: &str,
+    entra: &str,
+) -> (Vec<String>, Vec<String>, bool) {
+    use nucleo::ronda as t;
+    let ui = &i.ui;
+    let opciones = || -> Vec<String> {
+        let o = ui.get_dialogo_opciones();
+        o.iter().map(|x| x.to_string()).collect()
+    };
+    let abrio = |titulo: &str| {
+        ui.get_capa_abierta()
+            && !ui.get_ocupado()
+            && ui.get_dialogo_titulo().starts_with(titulo)
+            && ui.get_dialogo_opciones().row_count() > 0
+    };
+    if renglon(i, "ronda", t::REEMPLAZO_MENU, true) != Some(true)
+        || !hasta(10, || abrio(t::DIALOGO_REEMPLAZO_TITULO)).await
+    {
+        return Default::default();
+    }
+    let puestos = opciones();
+    ui.set_dialogo_campo(puesto.into());
+    ui.invoke_dialogo_aceptar();
+    if !hasta(10, || abrio("Reemplazar a ")).await {
+        return (puestos, Vec::new(), false);
+    }
+    let quienes = opciones();
+    ui.set_dialogo_campo(entra.into());
+    ui.invoke_dialogo_aceptar();
+    let hecho = hasta(60, || {
+        ui.get_resultado()
+            .ends_with("El cambio queda en el registro.")
+            && !ui.get_ocupado()
+    })
+    .await;
+    (puestos, quienes, hecho)
+}
+
+/// RON-022 (PART-082): cae el integrador y entra uno que también investigó; cae un verificador con el otro ya
+/// capturado y entra otro. La ronda sigue sin empezar de nuevo y la verificación que ya estaba queda intacta.
+async fn reemplazar_en_un_puesto(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
+    use nucleo::ronda as t;
+    let ui = &i.ui;
+    let paso = || ui.get_paso_texto().to_string();
+    let resultado = || ui.get_resultado().to_string();
+    let titulo = || ui.get_barra_titulo().to_string();
+    let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
+    let pegado = || {
+        (resultado().starts_with("Prompt pegado") || resultado().starts_with("No se"))
+            && !ui.get_ocupado()
+    };
+    let al_frente = || {
+        let r = i.ronda.borrow().clone();
+        r.and_then(|r| r.visible.borrow().clone())
+            .unwrap_or_default()
+    };
+    let dos = ["chatgpt", "gemini"];
+    let abiertos = empezar_sin_tercero(i, &dos).await;
+    let motivo = motivo_en_ronda(i, t::REEMPLAZO_MENU);
+    a.anotar(
+        abiertos && motivo.as_deref() == Some(t::RETIRO_SIN_RONDA),
+        "sin una ronda abierta, no se puede reemplazar a nadie",
+        &format!("paneles {abiertos}; {motivo:?}"),
+    );
+    investigar_y_enviar_la_revision(i, LA_PREGUNTA, &dos, None).await?;
+    for id in dos {
+        let hallazgo = format!(
+            "CONVERGENCIA|ALCANCE|P1,P2|VERIFICADO|Las dos coinciden ({id}); fuente https://example.org/{id}."
+        );
+        responder(i, id, &hallazgo).await?;
+    }
+    hasta(30, || paso() == "Capturar todos (2)" && habilitado()).await;
+    ui.invoke_paso();
+    if espera_las_partes(ui, 10).await {
+        ui.invoke_dialogo_aceptar();
+    }
+
+    // El integrador, con el prompt ya pegado: entra ChatGPT, que también investigó.
+    hasta(90, || {
+        paso() == "Pegar el prompt del integrador" && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    hasta(90, pegado).await;
+    let espera = paso();
+    let antes = lineas_del_registro(i).await;
+    let (puestos, quienes, hecho) =
+        reemplazar(i, "DeepSeek, que integra", "Que entre ChatGPT").await;
+    let dicho = resultado();
+    hasta(30, || {
+        paso() == "Pegar el prompt del integrador" && habilitado()
+    })
+    .await;
+    let despues = lineas_del_registro(i).await;
+    a.anotar(
+        espera == "Capturar el informe del integrador"
+            && puestos
+                == [
+                    "DeepSeek, que integra",
+                    "GLM, que verifica",
+                    "Qwen, que verifica",
+                    "DeepSeek, que redacta",
+                ]
+            && !quienes.iter().any(|q| {
+                ["GLM", "Qwen", "Perplexity", "Consensus", "DeepSeek"]
+                    .iter()
+                    .any(|x| q.ends_with(x))
+            })
+            && hecho
+            && dicho
+                == "ChatGPT reemplaza a DeepSeek en la integración. El cambio queda en el registro."
+            && paso() == "Pegar el prompt del integrador"
+            && al_frente() == "chatgpt"
+            && i.panel_de("deepseek").is_some()
+            && despues == antes + 1,
+        "cae el integrador: entra otro y su prompt queda por pegar",
+        &format!(
+            "«{espera}» → «{}»; {puestos:?}; {quienes:?}; «{dicho}»; al frente {}; {antes} → {despues} líneas",
+            paso(),
+            al_frente()
+        ),
+    );
+    ui.invoke_paso();
+    hasta(90, pegado).await;
+    let en_chatgpt = resultado();
+    con_el_boton(i, "integracion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    responder_en_parrafos(
+        i,
+        "chatgpt",
+        &[
+            "TITULO: Informe con reemplazos",
+            "5. QUE CONVIENE RESCATAR",
+            "Lo firme está en [H1].",
+        ],
+    )
+    .await?;
+    hasta(30, || {
+        paso() == "Capturar el informe del integrador" && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    hasta(60, || {
+        paso() == "Pegar el prompt del verificador" && habilitado()
+    })
+    .await;
+    a.anotar(
+        en_chatgpt.starts_with("Prompt pegado en ChatGPT.") && titulo() == "Verificación · 5 de 7",
+        "quien entró integra y la ronda pasa a la verificación",
+        &format!("«{en_chatgpt}»; «{}»", titulo()),
+    );
+
+    // Un verificador, con el otro ya capturado.
+    ui.invoke_paso();
+    hasta(120, pegado).await;
+    con_el_boton(i, "verificacion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    responder_en_parrafos(
+        i,
+        "glm",
+        &["Reviso.", "CONFIRMA|OFICIAL|H1|https://example.org/a|\"a\""],
+    )
+    .await?;
+    i.seleccionar("glm");
+    hasta(30, || {
+        ui.get_accion_texto().starts_with("Capturar este panel") && !ui.get_ocupado()
+    })
+    .await;
+    ui.invoke_accion_panel();
+    hasta(30, || {
+        estado_en_la_lista(i, "glm") == "Verifica · Capturado" && !ui.get_ocupado()
+    })
+    .await;
+    let (puestos, quienes, hecho) = reemplazar(i, "Qwen, que verifica", "Que entre Claude").await;
+    let dicho = resultado();
+    hasta(30, || {
+        paso() == "Pegar el prompt del verificador" && habilitado()
+    })
+    .await;
+    let (glm, claude) = (
+        estado_en_la_lista(i, "glm"),
+        estado_en_la_lista(i, "claude"),
+    );
+    a.anotar(
+        puestos == ["Qwen, que verifica", "DeepSeek, que redacta"]
+            && quienes.last().map(String::as_str) == Some("Seguir sin Qwen")
+            && !quienes.iter().any(|q| q == "Que entre ChatGPT")
+            && hecho
+            && dicho == "Claude reemplaza a Qwen en la verificación. El cambio queda en el registro."
+            && glm == "Verifica · Capturado"
+            && claude.starts_with("Verifica · Por pegar")
+            && i.panel_de("qwen").is_none()
+            && al_frente() == "claude",
+        "cae un verificador: entra otro y el que ya estaba capturado queda igual",
+        &format!(
+            "{puestos:?}; {quienes:?}; «{dicho}»; GLM «{glm}»; Claude «{claude}»; Qwen abierto {}; al frente {}",
+            i.panel_de("qwen").is_some(),
+            al_frente()
+        ),
+    );
+    ui.invoke_paso();
+    hasta(90, pegado).await;
+    let en_claude = resultado();
+    con_el_boton(i, "verificacion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    responder_en_parrafos(
+        i,
+        "claude",
+        &["Reviso.", "CONFIRMA|OFICIAL|H1|https://example.org/c|\"c\""],
+    )
+    .await?;
+    hasta(30, || paso() == "Capturar la verificación" && habilitado()).await;
+    ui.invoke_paso();
+    hasta(60, || titulo() == "Redacción · 6 de 7").await;
+    let ronda = ronda_actual(i).await.unwrap_or_default();
+    let h = hechos(i).await;
+    let de = |tipo: &str, campo: &str| -> Vec<String> {
+        de_la_ronda(&h, tipo, &ronda)
+            .iter()
+            .filter(|x| tipo != "pegado" || texto_de(x, "etapa").as_deref() == Some("verificacion"))
+            .filter_map(|x| texto_de(x, campo))
+            .collect()
+    };
+    let (verificaron, pegados, entraron) = (
+        de("salida-verificador", "verificadorId"),
+        de("pegado", "proveedorId"),
+        de("reemplazo", "entra"),
+    );
+    a.anotar(
+        en_claude == "Prompt pegado en Claude. Revísalo y envíalo."
+            && titulo() == "Redacción · 6 de 7"
+            && verificaron == ["glm", "claude"]
+            && pegados == ["glm", "qwen", "claude"]
+            && entraron == ["chatgpt", "claude"],
+        "con el reemplazo capturado la ronda pasa a la redacción, sin volver a pegar en el otro",
+        &format!(
+            "«{en_claude}»; «{}»; verificaron {verificaron:?}; pegados {pegados:?}; entraron {entraron:?}",
+            titulo()
+        ),
+    );
+    Ok(())
+}
+
 /// OPE-021 (PART-075, AC5): lo que pasa del límite de una página no se pega ahí: su panel dice por qué y los demás
 /// reciben lo suyo. Primero la revisión de pares, con una pregunta que sí cupo; después, una pregunta de 10.001.
 async fn limite_de_una_pagina(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
@@ -3434,7 +3724,7 @@ async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Str
     let abiertos = empezar_sin_tercero(i, &dos).await;
     let guardado =
         std::fs::read_to_string(i.datos.join(nucleo::ronda::ARCHIVO_SELECCION)).unwrap_or_default();
-    let roles = i.ronda.borrow().as_ref().map(|r| r.roles.clone());
+    let roles = i.ronda.borrow().as_ref().map(|r| r.roles.borrow().clone());
     a.anotar(
         guardado.contains("\"verificador3\": \"\"")
             && abiertos
