@@ -12,6 +12,7 @@ mod interfaz;
 mod lector;
 mod pruebainterfaz;
 mod pruebaronda;
+mod selector;
 mod ventana;
 
 use std::cell::Cell;

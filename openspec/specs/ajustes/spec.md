@@ -63,11 +63,19 @@ Propósito: elegir el consejo y sus roles, entrar a las cuentas, ajustar tema y 
 - Plataforma: ambas
 
 ### AJU-009 · Tus datos
-- Qué hace: muestra la ruta de la carpeta de datos con «Copiar la ruta» (pasa a «Ruta copiada») y «Abrir la carpeta» (oculto en Android); en Windows dice «Las rondas, los informes, estos ajustes y las sesiones de tus cuentas se guardan solo en este aparato, en esta carpeta:» y «Para hacer una copia, cierra ResearchCouncil y copia la carpeta entera a otro disco. Lleva las sesiones de tus cuentas: guárdala donde nadie más pueda abrirla.».
+- Qué hace: muestra la ruta de la carpeta de datos con «Copiar la ruta» (pasa a «Ruta copiada») y «Abrir la carpeta» (oculto en Android); en Windows dice «Las rondas, los informes, estos ajustes y las sesiones de tus cuentas se guardan solo en este aparato, en esta carpeta:» y «Respaldar investigaciones copia tus conversaciones, tus informes y los archivos de las respuestas a la carpeta que elijas, sin las sesiones de tus cuentas. El respaldo lleva tus preguntas y las respuestas: guárdalo donde nadie más pueda abrirlo.».
 - Condición y resultado observable: tocar «Copiar la ruta» deja la ruta en el portapapeles y el botón dice «Ruta copiada».
 - Fuente: unity/Assets/Interfaz/Configuracion.cs:191-215 ; unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:48-57
 - Prueba: manual — 1. Ir a Ajustes. 2. Tocar «Copiar la ruta» y pegar en el Bloc de notas. 3. Tocar «Abrir la carpeta» y comprobar el explorador.
 - Plataforma: ambas
+
+### AJU-011 · Respaldar investigaciones
+- Qué hace: «Respaldar investigaciones» abre el selector de carpetas de Windows («Elige dónde guardar el respaldo») y copia, fuera del hilo de la interfaz, una lista cerrada de la carpeta de datos (`conversaciones`, `archivos` sin `.parcial`, `informes`, `revisiones-pares` y `redactor`) a una carpeta nueva «ResearchCouncil - respaldo AAAA-MM-DD HHMMSS», que lleva «(incompleto)» en el nombre hasta que está entera (PART-080). Mientras copia dice «Copiando tus investigaciones…»; al terminar, «Respaldo listo: {n} archivos en {carpeta}. No lleva las sesiones de tus cuentas.»; si algo no se pudo copiar, «El respaldo quedó incompleto: se copiaron {n} archivos en {carpeta} y no se pudo con {m}: {nombres}.», con hasta tres nombres y «y {k} más». Sin nada que copiar, «Todavía no hay investigaciones que respaldar.»; dentro de la carpeta de datos, «Elige una carpeta fuera de la de ResearchCouncil.»; cualquier otro error, «No se pudo hacer el respaldo: {error}».
+- Qué nunca pasa: abre, lista o copia `navegador\` ni nada fuera de la lista; sigue un enlace; pisa un respaldo anterior.
+- Condición y resultado observable: cancelar el selector no cambia nada. La carpeta del respaldo trae las carpetas de la lista que existan y ninguna otra.
+- Fuente: PART-080 ; crates/nucleo/src/respaldo.rs
+- Prueba: vector — crates/nucleo/src/respaldo.rs (respaldo_lleva_las_investigaciones_y_nunca_las_sesiones, respaldo_no_sigue_enlaces) ; pruebaronda «el respaldo lleva las investigaciones y no las sesiones» ; manual, el selector — 1. Ir a Ajustes. 2. Tocar «Respaldar investigaciones» y elegir una carpeta. 3. Comprobar el mensaje y la carpeta.
+- Plataforma: windows
 
 ### AJU-010 · Tus datos en Android
 - Qué hace: en Android dice «Las rondas, los informes y estos ajustes se guardan solo en este teléfono, en esta carpeta. Las sesiones de tus cuentas quedan dentro de la app.» y «Para hacer una copia, conecta el teléfono a una computadora por USB y copia la carpeta entera.».

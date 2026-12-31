@@ -16,6 +16,7 @@ use nucleo::actualizacion as act;
 use nucleo::ajustes::{self, Apariencia};
 use nucleo::datos;
 use nucleo::puerta::{self, Paso, RevisionPares, Situacion, con_miles};
+use nucleo::respaldo;
 use nucleo::ronda::{self, RolesElegidos};
 use slint::{
     ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -290,6 +291,9 @@ pub struct Interfaz {
     pub sucios: RefCell<HashSet<String>>,
     /// INF-013: en -pruebaronda la carpeta no se abre en el explorador: se anota aquí.
     pub carpeta_abierta: RefCell<Option<PathBuf>>,
+    /// AJU-011: en -pruebaronda, dónde va el respaldo en vez de abrir el selector.
+    pub destino_respaldo: RefCell<Option<PathBuf>>,
+    respaldando: Cell<bool>,
     /// PART-040 (F): quién pidió seleccionar (clic, Enter, Espacio, F1, F2); solo lo lee el diagnóstico.
     origen: Cell<&'static str>,
 }
@@ -647,6 +651,8 @@ impl Interfaz {
             acciones_menu: RefCell::default(),
             sucios: RefCell::default(),
             carpeta_abierta: RefCell::default(),
+            destino_respaldo: RefCell::default(),
+            respaldando: Cell::new(false),
             origen: Cell::new("otro"),
             apariencia: Cell::new(apariencia),
             orden: RefCell::new(ajustes::leer_orden(archivo_apariencia.as_deref())),
@@ -738,6 +744,7 @@ impl Interfaz {
         ui.set_ruta_datos(texto(&i.datos.display().to_string()));
         ui.set_texto_copiar(texto(ajustes::COPIAR_LA_RUTA));
         ui.set_texto_abrir(texto(ajustes::ABRIR_LA_CARPETA));
+        ui.set_texto_respaldar(texto(respaldo::BOTON));
         ui.set_puede_abrir(ajustes::se_puede_abrir_la_carpeta(false));
         ui.set_version(texto(&texto_de_version(calientes.is_some())));
         ui.set_licencias(texto(&texto_de_licencias()));
@@ -788,6 +795,10 @@ impl Interfaz {
                 x.ui.set_mensaje(texto(&e));
                 x.ui.set_mensaje_problema(true);
             }
+        });
+        al!(on_respaldar, |x| {
+            let x = x.clone();
+            let _ = slint::spawn_local(async move { x.respaldar().await });
         });
         al!(on_abrir_informe, |x, carpeta: SharedString| x
             .abrir_carpeta(Path::new(carpeta.as_str())));
@@ -1213,6 +1224,49 @@ impl Interfaz {
         }
         self.ubicar_ronda();
         self.ubicar_cuenta();
+    }
+
+    /// AJU-011: elegir la carpeta y copiar van en un hilo propio: la ventana sigue respondiendo, y el núcleo también.
+    async fn respaldar(&self) {
+        // Un doble clic no abre dos selectores.
+        if self.respaldando.replace(true) {
+            return;
+        }
+        let (enviar, respuesta) = chatcog::channel();
+        let ui = self.ui.as_weak();
+        let datos = self.datos.clone();
+        let fijo = self.destino_respaldo.borrow().clone();
+        let duena = crate::lector::hwnd_de(self.ui.window());
+        std::thread::spawn(move || {
+            let elegida = match fijo {
+                Some(d) => Ok(Some(d)),
+                None => crate::selector::elegir_carpeta(respaldo::TITULO_SELECTOR, duena),
+            };
+            let r = match elegida {
+                Ok(None) => return enviar.send(None),
+                Err(e) => Err(format!("No se pudo hacer el respaldo: {e}")),
+                Ok(Some(destino)) => {
+                    let _ = ui.upgrade_in_event_loop(|ui| {
+                        ui.set_respaldo_problema(false);
+                        ui.set_respaldo_estado(texto(respaldo::COPIANDO));
+                    });
+                    let sello = crate::ahora_local().replace(':', "");
+                    respaldo::respaldar(&datos, &destino, &sello)
+                }
+            };
+            enviar.send(Some(r));
+        });
+        let r = respuesta
+            .await
+            .en_texto()
+            .unwrap_or_else(|e| Some(Err(format!("No se pudo hacer el respaldo: {e}"))));
+        self.respaldando.set(false);
+        // Cancelar el selector no cambia nada.
+        if let Some(r) = r {
+            let (dicho, problema) = respaldo::resultado(&r);
+            self.ui.set_respaldo_problema(problema);
+            self.ui.set_respaldo_estado(texto(&dicho));
+        }
     }
 
     /// IFZ-014: las rondas de este aparato, la más nueva primero.

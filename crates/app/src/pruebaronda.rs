@@ -556,6 +556,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     e2_provocado(a, i).await?;
     panel_oculto_no_toma_el_teclado(a, i).await?;
     la_cuenta_abierta_recibe_el_teclado(a, i).await?;
+    el_respaldo_no_lleva_las_sesiones(a, i).await?;
 
     ui.invoke_paso();
     hasta(5, || !resultado().is_empty()).await;
@@ -4152,6 +4153,49 @@ async fn panel_oculto_no_toma_el_teclado(a: &mut Anotador, i: &Interfaz) -> Resu
     esperar(300).await;
     i.region.set(None);
     i.ui.set_pregunta(slint::SharedString::new());
+    Ok(())
+}
+
+/// AJU-011 (PART-080): el botón de Ajustes, activado como un lector de pantalla, deja el respaldo. El perfil de esta
+/// prueba tiene su `navegador`, con el navegador abierto.
+async fn el_respaldo_no_lleva_las_sesiones(a: &mut Anotador, i: &Interfaz) -> Result<(), String> {
+    let w = lector::hwnd_de(i.ui.window()).ok_or("sin el HWND de la ventana")?;
+    let destino = i.datos.with_extension("respaldo");
+    std::fs::create_dir_all(&destino).map_err(|e| e.to_string())?;
+    *i.destino_respaldo.borrow_mut() = Some(destino.clone());
+    i.ui.invoke_ir("ajustes".into());
+    esperar(700).await;
+    let boton = activar_por_uia(w, lector::BOTON, |n| n == nucleo::respaldo::BOTON).await;
+    hasta(30, || {
+        i.ui.get_respaldo_estado().starts_with("Respaldo listo")
+    })
+    .await;
+    let dicho = i.ui.get_respaldo_estado().to_string();
+    let nombres = |d: &Path| -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    let respaldos = nombres(&destino);
+    let lleva = respaldos.first().map(|r| nombres(&destino.join(r)));
+    a.anotar(
+        boton.is_ok()
+            && respaldos.len() == 1
+            && i.datos.join("navegador").is_dir()
+            && lleva.as_ref().is_some_and(|v| {
+                v.iter().any(|n| n == "conversaciones") && !v.iter().any(|n| n == "navegador")
+            }),
+        "el respaldo lleva las investigaciones y no las sesiones",
+        &format!("{boton:?}; «{dicho}»; {lleva:?}"),
+    );
+    *i.destino_respaldo.borrow_mut() = None;
+    i.ui.invoke_ir("ronda".into());
+    esperar(700).await;
     Ok(())
 }
 
