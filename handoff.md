@@ -35,3 +35,10 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - Como root fallan dos pruebas de nucleo que también fallan en main: root escribe en archivos de solo lectura. Con otro usuario pasan las 290.
 - crates/app se revisa de tipos y con clippy desde Linux con `--target x86_64-pc-windows-msvc`, con los encabezados simulados del «truco de tipos» (ESTADO.md, en los archivos del proyecto de Claude). pruebaronda y pruebainterfaz corren solo en el CI, y dejan su salida en los artefactos `salidas-interfaz` y `salidas-release`.
 - clippy con el destino Linux marca un aviso anterior a este lote en crates/nucleo/src/puerta.rs (`i64::from(tm.gmtoff)`). El CI no lo ve porque corre en Windows.
+
+# LOTE 5 · Mejoras 5, 9 y 10 (2026-12-31)
+
+- PART-078, 079 y 080, en un PR desde main `ef18085`. Entran antes los PR 6 y 7. Evidencia en PLAN_EVIDENCE.md; el lote, en los archivos del proyecto de Claude (`lotes/lote-5-mejoras-5-9-10.md`).
+- Publicar: usa el `scripts/publicar.ps1` de este PR, no una copia anterior. Desde esta versión la app no se actualiza a un Release sin `sha256.txt`. La que está instalada hoy no la mira y se actualiza como siempre.
+- En el PC, con un perfil de prueba: Ajustes, «Respaldar investigaciones», elegir una carpeta y cancelar. Ninguna prueba recorre el selector de Windows.
+- Restaurar un respaldo no tiene botón: con la app cerrada, se copian sus carpetas a la carpeta de datos.

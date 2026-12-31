@@ -202,3 +202,59 @@ verde:           responder              main article .prose   2 nodos, texto "Ho
                  responder_en_parrafos  main article .prose   2 nodos, texto "uno\ndos"
                  los demás investigadores, con .respuesta: igual antes y después
 ```
+
+## PART-078 · comprobar el instalador
+
+Comandos: `cargo test -p nucleo --lib actualizacion` y `cargo test -p verificacion`.
+
+Rojo, con la descarga de antes detrás del nombre nuevo:
+
+```
+la_descarga_sale_del_release_de_esa_version ... FAILED
+la_huella_son_64_cifras_hexadecimales ... FAILED
+sin_la_huella_publicada_no_se_baja_nada ... FAILED
+un_instalador_que_no_es_el_publicado_se_borra ... FAILED
+```
+
+Verde: nucleo, las 7 de `actualizacion`; verificacion, `17 passed; 0 failed; 1 ignored`. AC 1 a 3: esas pruebas, con un servidor local. AC 4: `la_actualizacion_sale_de_este_repo`, en el CI. Sin comprobar hasta la próxima publicación: una actualización real de punta a punta.
+
+## PART-079 · informe más rápido
+
+Comandos: `cargo test -p informe-pdf` y `cargo test -p nucleo --lib`.
+
+Rojo:
+
+```
+informe_dos_pdf_a_la_vez_en_una_carpeta_no_se_estorban ... FAILED      File exists (os error 17)
+informe_los_pdf_se_arman_a_la_vez_y_se_cuentan_en_orden ... FAILED     uno por uno
+urls_las_de_dos_verificadores_se_piden_juntas_y_sin_repetir ... FAILED no se pidieron juntas
+```
+
+Verde: informe-pdf, `16 passed; 0 failed`; nucleo, abajo.
+
+AC 4, armar los 15 PDF y los .md de una ronda completa, 10 corridas por versión (bench/resultados/informe-79.json):
+
+| | Mediana | Rango |
+|---|---|---|
+| `ef18085` | 888 ms | 881 a 901 ms |
+| PART-079 | 318 ms | 302 a 338 ms |
+
+Los archivos de las dos versiones son idénticos. Sin medir: el PC de Juan y el tiempo de las URL con páginas reales.
+
+## PART-080 · respaldar investigaciones
+
+Comando: `cargo test -p nucleo --lib respaldo`.
+
+Rojo, con la copia sin escribir: las 6 pruebas de entonces. Rojo de lo que se sumó después:
+
+```
+respaldo_solo_el_entero_pierde_la_marca_de_incompleto ... FAILED
+respaldo_no_sigue_enlaces ... FAILED      left: Ok(Respaldo { … copiados: 0, fallaron: ["redactor"] })
+                                         right: Err("Todavía no hay investigaciones que respaldar.")
+```
+
+El segundo lo encontró la revisión independiente: para saber si había algo que copiar, se miraba dentro de un enlace.
+
+Verde: `7 passed; 0 failed`. AC 1 a 4: esas pruebas. AC 5: pruebaronda, en el CI. El selector de carpetas de Windows no lo recorre ninguna prueba: queda para el PC.
+
+Las tres partes: nucleo, sin privilegios de administrador, `301 passed; 0 failed; 4 ignored`.
