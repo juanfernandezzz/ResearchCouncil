@@ -255,3 +255,22 @@ AC 6 de PART-081: buscar la última ronda y su paso, en release, mediana de 15, 
 | 51 | 25,3 ms | 2,0 ms |
 
 Con dos conversaciones no hay ganancia: la diferencia, medio milisegundo, puede ser ruido.
+
+## PART-090 a 093 · las mejoras 1, 3, 4, 6, 7 y 8 (lote 7)
+
+Todo en la nube, sin subir. Las pruebas de la app (pruebaronda, pruebainterfaz y las de `instancia.rs`) no han corrido: necesitan Windows.
+
+Rojo visto antes de programar, en nucleo: captura a medio escribir, búsqueda declarada, línea ilegible del registro, versión en el informe y las dos de `lista_de_fuentes`. La del archivo del integrador se vio en rojo quitando la pieza y volviéndola a poner.
+
+La revisión independiente encontró dos fallas altas, tres medias y tres bajas; las ocho están corregidas. La de la lista de fuentes, con su prueba en rojo antes de corregir:
+
+```
+izquierda: P1|https://www.Ejemplo.org/a/   P2|http://ejemplo.org/a
+derecha:   P1,P2|https://www.Ejemplo.org/a/
+```
+
+Las de la interfaz tienen tres pruebas nuevas en pruebaronda, todavía sin rojo ni verde: «el aviso de una recaptura es de la etapa de su respuesta», «recapturar el integrador a medio escribir se avisa hasta recapturar» y «la página de un puesto que se está abriendo se espera». No tienen prueba propia: capturar sin ronda a medio escribir y una lectura bajo el umbral con la página escribiendo.
+
+Verde, después de corregir: nucleo sin privilegios de root, 310 pasan, 0 fallan, 4 ignoradas. `cargo fmt --check` sin diferencias. clippy de la app para Windows sin avisos. `check_names.pl`: 0 places with the former name.
+
+Sin medir: el tiempo y la memoria de PART-093 contra la versión anterior.

@@ -44,3 +44,13 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - Un investigador puede tener además un puesto: la lista tiene dos filas con el mismo id y muestra una.
 - Sigue la parte 2: la pantalla de inicio (propuestas/flujos-de-trabajo.md, sección 10, en los archivos del proyecto). Ahí se decide qué se ve al abrir la app después de una ronda con su informe: hoy se sigue mostrando esa ronda.
 - Falta probar un reemplazo con las páginas reales.
+
+# Lote 7 · mejoras 1, 3, 4, 6, 7 y 8 (2026-12-31)
+
+- PART-090 a 093, sobre `4334b11` (PR 9). No se fusiona antes que los PR 6, 7, 8 y 9.
+- El prompt del integrador cambió en su propio commit y en el de las correcciones: Juan aprueba el texto antes de fusionar. Está completo en el lote 7.
+- `aviso-captura` lleva la etapa en que se guardó la respuesta, no la que se ve. Con otra etapa, la recaptura limpia no quita el aviso del informe.
+- `mostrar_rol` espera si la página de ese puesto se está abriendo (`Ronda.abriendo`): navegar antes corta la primera carga y deja un falso «no se pudo abrir».
+- El pegado sigue de a uno con el panel al frente; solo las conversaciones nuevas se abren a la vez.
+- Falta en el CI: pruebaronda, pruebainterfaz, las pruebas de `instancia.rs` y el tiempo contra la versión anterior.
+- Falta en el PC: tiempo y memoria con páginas reales, abrir la app dos veces, y qué proveedores dejan saber que la página sigue escribiendo.
