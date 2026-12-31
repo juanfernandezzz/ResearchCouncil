@@ -21,6 +21,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// "yyyy-MM-ddTHH:mm:ss.fffZ" en UTC, como Puerta.Ahora.
@@ -643,8 +645,9 @@ fn cadena_de(t: Option<&Text>) -> String {
         .unwrap_or_default()
 }
 
-/// Puerto PDF: imprime un Markdown a un PDF en la ruta dada; Err si no pudo (IPdf de la Unity).
-pub trait Pdf {
+/// Puerto PDF: imprime un Markdown a un PDF en la ruta dada; Err si no pudo (IPdf de la Unity). Se le piden varios a la
+/// vez, también en una misma carpeta.
+pub trait Pdf: Sync {
     fn generar(&self, markdown: &Text, ruta_pdf: &Path, titulo: &str) -> Result<(), String>;
 }
 
@@ -697,6 +700,44 @@ fn escribir_nuevo(ruta: &Path, texto: &Text) -> io::Result<()> {
         .write_all(texto.to_string_lossy().as_bytes())
 }
 
+/// Un documento de la carpeta del informe: el nombre de su archivo, su título y su Markdown.
+type Documento = (String, String, Text);
+
+/// Crea la subcarpeta y escribe el .md de cada documento; lo que falló con cada uno, en su orden.
+fn escribir_los_md(dir: &Path, documentos: &[Documento]) -> io::Result<Vec<io::Result<()>>> {
+    fs::create_dir_all(dir)?;
+    Ok(documentos
+        .iter()
+        .map(|(archivo, _, markdown)| escribir_nuevo(&dir.join(format!("{archivo}.md")), markdown))
+        .collect())
+}
+
+/// PART-079: los PDF de `pedidos` (ruta, Markdown y título), a la vez, con tantos hilos como núcleos; los resultados,
+/// en el orden de los pedidos.
+fn armar_los_pdf(pdf: &dyn Pdf, pedidos: &[(PathBuf, &Text, &str)]) -> Vec<Result<(), String>> {
+    let nucleos = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let siguiente = AtomicUsize::new(0);
+    let resultados: Vec<OnceLock<Result<(), String>>> =
+        pedidos.iter().map(|_| OnceLock::new()).collect();
+    std::thread::scope(|s| {
+        for _ in 0..nucleos.min(pedidos.len()) {
+            s.spawn(|| {
+                loop {
+                    let i = siguiente.fetch_add(1, Ordering::Relaxed);
+                    let Some((ruta, markdown, titulo)) = pedidos.get(i) else {
+                        break;
+                    };
+                    let _ = resultados[i].set(pdf.generar(markdown, ruta, titulo));
+                }
+            });
+        }
+    });
+    resultados
+        .into_iter()
+        .map(|r| r.into_inner().unwrap_or_else(|| Err("no se armó".into())))
+        .collect()
+}
+
 /// EntregarCarpeta: la carpeta del informe. Una respuesta cuyo .md o PDF falla no se omite en
 /// silencio: las demás se escriben igual y un archivo FALTAN las nombra (INF-008 a INF-010).
 #[allow(clippy::too_many_arguments)]
@@ -704,14 +745,14 @@ fn entregar_carpeta(
     dir_informes: &Path,
     nombre_base: &str,
     texto_informe: &Text,
-    respuestas: &[(String, String, Text)],
+    respuestas: &[Documento],
     // PART-051 (CAP-017): cada archivo de los investigadores (su ruta en los datos) y su nombre en la subcarpeta.
     archivos: &[(Option<PathBuf>, String)],
     // PART-060 (INF-016): los del redactor, a la subcarpeta «redactor».
     redactor: &[(Option<PathBuf>, String)],
     // PART-037 (C4): la parte «investigación» fuera del informe no deja subcarpeta ni dice que faltan respuestas.
     con_respuestas: bool,
-    revisiones: &[(String, String, Text)],
+    revisiones: &[Documento],
     pdf: &dyn Pdf,
 ) -> io::Result<InformeArmado> {
     let carpeta_informe = dir_informes.join(nombre_base);
@@ -731,31 +772,50 @@ fn entregar_carpeta(
         &carpeta_informe.join(informe::SUBCARPETA_REDACTOR),
         redactor,
     );
-    let fallo_informe = pdf
-        .generar(
-            texto_informe,
-            &carpeta_informe.join(format!("{nombre_base}.pdf")),
-            &format!("{nombre_base} — ResearchCouncil"),
-        )
-        .err();
+    // Los .md primero: son el texto, y otro modelo los lee sin pasar por el PDF. Los PDF, después y a la vez.
+    let dir_respuestas = carpeta_informe.join(informe::SUBCARPETA_RESPUESTAS);
+    let dir_revisiones = carpeta_informe.join(informe::SUBCARPETA_REVISIONES);
+    let md_respuestas =
+        (!respuestas.is_empty()).then(|| escribir_los_md(&dir_respuestas, respuestas));
+    let md_revisiones =
+        (!revisiones.is_empty()).then(|| escribir_los_md(&dir_revisiones, revisiones));
+    let titulo_informe = format!("{nombre_base} — ResearchCouncil");
+    let mut pedidos = vec![(
+        carpeta_informe.join(format!("{nombre_base}.pdf")),
+        texto_informe,
+        titulo_informe.as_str(),
+    )];
+    for (md, dir, documentos) in [
+        (&md_respuestas, &dir_respuestas, respuestas),
+        (&md_revisiones, &dir_revisiones, revisiones),
+    ] {
+        // Sin su subcarpeta no hay dónde dejar los PDF.
+        if matches!(md, Some(Ok(_))) {
+            pedidos.extend(documentos.iter().map(|(archivo, titulo, markdown)| {
+                (
+                    dir.join(format!("{archivo}.pdf")),
+                    markdown,
+                    titulo.as_str(),
+                )
+            }));
+        }
+    }
+    let mut pdfs = armar_los_pdf(pdf, &pedidos).into_iter();
+    let fallo_informe = pdfs.next().and_then(Result::err);
 
     let mut faltantes: Vec<(String, String)> = Vec::new();
     let mut fallo_subcarpeta = None;
     let mut nota_escrita = false;
-    if !respuestas.is_empty() {
-        let dir = carpeta_informe.join(informe::SUBCARPETA_RESPUESTAS);
-        match fs::create_dir_all(&dir) {
+    if let Some(md) = md_respuestas {
+        match md {
             Err(e) => fallo_subcarpeta = Some(e.to_string()),
-            Ok(()) => {
-                for (archivo, titulo, markdown) in respuestas {
-                    // El .md primero: es el texto, y otro modelo lo lee sin pasar por el PDF.
-                    if let Err(e) = escribir_nuevo(&dir.join(format!("{archivo}.md")), markdown) {
+            Ok(md) => {
+                for (((archivo, _, _), md), pdf) in respuestas.iter().zip(md).zip(&mut pdfs) {
+                    if let Err(e) = md {
                         faltantes
                             .push((archivo.clone(), format!("no se pudo escribir el .md ({e})")));
                     }
-                    if let Err(e) =
-                        pdf.generar(markdown, &dir.join(format!("{archivo}.pdf")), titulo)
-                    {
+                    if let Err(e) = pdf {
                         faltantes
                             .push((archivo.clone(), format!("no se pudo generar el PDF ({e})")));
                     }
@@ -770,7 +830,8 @@ fn entregar_carpeta(
                     nota.push('\n');
                     // Si tampoco se puede escribir la nota, la cuenta igual va en el mensaje.
                     nota_escrita =
-                        escribir_nuevo(&dir.join(NOMBRE_FALTANTES), &nota.into()).is_ok();
+                        escribir_nuevo(&dir_respuestas.join(NOMBRE_FALTANTES), &nota.into())
+                            .is_ok();
                 }
             }
         }
@@ -844,9 +905,8 @@ fn entregar_carpeta(
     }
     // PART-037 (C4): las salidas de la etapa 3, en su subcarpeta, también en .md y en PDF.
     let mut revisiones_completas = true;
-    if !revisiones.is_empty() {
-        let dir = carpeta_informe.join(informe::SUBCARPETA_REVISIONES);
-        let dicho = match fs::create_dir_all(&dir) {
+    if let Some(md) = md_revisiones {
+        let dicho = match md {
             Err(e) => {
                 revisiones_completas = false;
                 format!(
@@ -855,15 +915,14 @@ fn entregar_carpeta(
                     informe::SUBCARPETA_REVISIONES
                 )
             }
-            Ok(()) => {
-                let mut faltan: Vec<String> = Vec::new();
-                for (archivo, titulo, markdown) in revisiones {
-                    let md = escribir_nuevo(&dir.join(format!("{archivo}.md")), markdown);
-                    let pdf_ok = pdf.generar(markdown, &dir.join(format!("{archivo}.pdf")), titulo);
-                    if md.is_err() || pdf_ok.is_err() {
-                        faltan.push(archivo.clone());
-                    }
-                }
+            Ok(md) => {
+                let faltan: Vec<&str> = revisiones
+                    .iter()
+                    .zip(md)
+                    .zip(&mut pdfs)
+                    .filter(|((_, md), pdf)| md.is_err() || pdf.is_err())
+                    .map(|(((archivo, _, _), _), _)| archivo.as_str())
+                    .collect();
                 if faltan.is_empty() {
                     format!(
                         "{} revisiones de pares, cada una en .md y en PDF.",
@@ -2290,7 +2349,7 @@ impl Puerta {
 
     /// ComprobarUrls (VER-009): comprueba las URLs de la sección 1 de la última verificación de cada
     /// verificador de la ronda (D62: el 1 primero), una sola vez por verificación: las ya comprobadas
-    /// se devuelven sin salir a la red. Hasta 20 por verificación, todas a la vez, 10 s cada una.
+    /// se devuelven sin salir a la red. Hasta 20 por verificación, las de todos a la vez, 10 s cada una.
     pub fn comprobar_urls(&mut self, http: &dyn Http) -> io::Result<ResultadoUrls> {
         self.profundidad += 1;
         let r = (|| -> io::Result<ResultadoUrls> {
@@ -2321,6 +2380,8 @@ impl Puerta {
                 urls: Vec::new(),
                 ya_comprobadas: true,
             };
+            // De cada verificación, lo que falta pedir.
+            let mut pendientes: Vec<(Text, Vec<Hecho>, Vec<Text>)> = Vec::new();
             for salida in salidas {
                 let salida_id = salida.texto("id").cloned().unwrap_or_default();
                 let previas: Vec<Hecho> = hechos
@@ -2343,36 +2404,49 @@ impl Puerta {
                 .into_iter()
                 .filter(|u| !previas.iter().any(|h| h.texto("url") == Some(u)))
                 .collect();
-                let ya_comprobada = !previas.is_empty() && citadas.is_empty();
-                todas.urls.extend(previas);
-                if ya_comprobada {
-                    continue;
+                if previas.is_empty() || !citadas.is_empty() {
+                    todas.ya_comprobadas = false;
                 }
-                todas.ya_comprobadas = false;
-                // Todas a la vez, como el Task.WhenAll de la Unity: a lo más 20 hilos, cada uno con su tiempo.
-                let resultados: Vec<(Option<i64>, Option<String>)> = std::thread::scope(|s| {
-                    let hilos: Vec<_> = citadas
+                pendientes.push((salida_id, previas, citadas));
+            }
+            // PART-079: las de todas las verificaciones a la vez, y la que citan varias, una sola vez: a lo más 20
+            // hilos por verificación, cada uno con su tiempo.
+            let mut distintas: Vec<Text> = Vec::new();
+            for u in pendientes.iter().flat_map(|(_, _, citadas)| citadas) {
+                if !distintas.contains(u) {
+                    distintas.push(u.clone());
+                }
+            }
+            let resultados: Vec<(Option<i64>, Option<String>)> = std::thread::scope(|s| {
+                let hilos: Vec<_> = distintas
+                    .iter()
+                    .map(|u| {
+                        s.spawn(move || {
+                            // Una URL que no es texto válido no es http ni https: no se pide.
+                            urls::comprobar_url(u.as_str().unwrap_or(""), http, TIEMPO_POR_URL)
+                        })
+                    })
+                    .collect();
+                hilos
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            (
+                                None,
+                                Some("la comprobación falló por un error interno".into()),
+                            )
+                        })
+                    })
+                    .collect()
+            });
+            for (salida_id, previas, citadas) in pendientes {
+                todas.urls.extend(previas);
+                for url in citadas {
+                    let (codigo, detalle) = distintas
                         .iter()
-                        .map(|u| {
-                            s.spawn(move || {
-                                // Una URL que no es texto válido no es http ni https: no se pide.
-                                urls::comprobar_url(u.as_str().unwrap_or(""), http, TIEMPO_POR_URL)
-                            })
-                        })
-                        .collect();
-                    hilos
-                        .into_iter()
-                        .map(|h| {
-                            h.join().unwrap_or_else(|_| {
-                                (
-                                    None,
-                                    Some("la comprobación falló por un error interno".into()),
-                                )
-                            })
-                        })
-                        .collect()
-                });
-                for (url, (codigo, detalle)) in citadas.into_iter().zip(resultados) {
+                        .position(|u| *u == url)
+                        .map(|i| resultados[i].clone())
+                        .unwrap_or_default();
                     let mut valores = vec![
                         ("id", Value::Text((self.nuevo_id)().into())),
                         ("rondaId", Value::Text(id.clone())),
@@ -5340,20 +5414,21 @@ mod pruebas {
         );
     }
     use crate::urls::pruebas::HttpFalso;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
     use std::time::Duration;
 
     /// Guarda los PDF pedidos; si se le dice, falla en uno.
     #[derive(Default)]
     struct PdfFalso {
-        pedidos: RefCell<Vec<(PathBuf, String)>>,
+        pedidos: Mutex<Vec<(PathBuf, String)>>,
         fallar_en: Option<&'static str>,
     }
 
     impl Pdf for PdfFalso {
         fn generar(&self, _: &Text, ruta: &Path, titulo: &str) -> Result<(), String> {
             self.pedidos
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push((ruta.to_path_buf(), titulo.to_string()));
             if self
                 .fallar_en
@@ -5959,7 +6034,66 @@ mod pruebas {
             fs::read_to_string(existente.join("anterior.md")).unwrap(),
             "anterior"
         );
-        assert!(pdf.pedidos.borrow().is_empty());
+        assert!(pdf.pedidos.lock().unwrap().is_empty());
+    }
+
+    // PART-079: los PDF de la carpeta se arman a la vez, y el mensaje y la nota salen en el orden de siempre.
+    #[test]
+    fn informe_los_pdf_se_arman_a_la_vez_y_se_cuentan_en_orden() {
+        /// Cada pedido espera a que haya otro en curso. Fallan dos, el primero más tarde que el segundo.
+        #[derive(Default)]
+        struct ALaVez(std::sync::Mutex<(usize, usize)>, std::sync::Condvar);
+        impl Pdf for ALaVez {
+            fn generar(&self, _: &Text, ruta: &Path, _: &str) -> Result<(), String> {
+                let mut g = self.0.lock().unwrap();
+                g.0 += 1;
+                g.1 = g.1.max(g.0);
+                self.1.notify_all();
+                let espera = Duration::from_secs(2);
+                g = self.1.wait_timeout_while(g, espera, |g| g.1 < 2).unwrap().0;
+                g.0 -= 1;
+                drop(g);
+                let nombre = ruta.file_name().unwrap().to_string_lossy().into_owned();
+                if nombre == "1 - A.pdf" {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if nombre.ends_with("A.pdf") || nombre.ends_with("C.pdf") {
+                    return Err("falló".into());
+                }
+                fs::write(ruta, "%PDF").map_err(|e| e.to_string())
+            }
+        }
+        let c = Carpeta::nueva("pdf-a-la-vez");
+        let doc = |n: &str| (n.to_string(), n.to_string(), Text::from(n));
+        let pdf = ALaVez::default();
+        let r = entregar_carpeta(
+            &c.0.join("informes"),
+            "informe",
+            &Text::from("texto"),
+            &[doc("1 - A"), doc("2 - B"), doc("3 - C")],
+            &[],
+            &[],
+            true,
+            &[doc("4 - A"), doc("5 - B"), doc("6 - C")],
+            &pdf,
+        )
+        .unwrap();
+        assert!(
+            r.mensaje.ends_with("1 de 3 respuestas completas; 2 con archivos faltantes (nombrados en \"FALTAN - respuestas sin PDF.txt\"). 1 de 3 revisiones de pares completas; con archivos faltantes: 4 - A, 6 - C."),
+            "{}",
+            r.mensaje
+        );
+        let respuestas =
+            c.0.join("informes/informe")
+                .join(informe::SUBCARPETA_RESPUESTAS);
+        let nota = fs::read_to_string(respuestas.join(NOMBRE_FALTANTES)).unwrap();
+        assert!(
+            nota.ends_with("\n- 1 - A: no se pudo generar el PDF (falló)\n- 3 - C: no se pudo generar el PDF (falló)\n"),
+            "{nota}"
+        );
+        if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+            assert!(pdf.0.lock().unwrap().1 > 1, "uno por uno");
+        }
     }
 
     // D21: el historial recuerda cada informe y cada registro por largo y fecha, y solo relee lo
@@ -7695,11 +7829,11 @@ mod pruebas {
     #[test]
     fn el_informe_trae_los_archivos_del_redactor() {
         /// Lo que hay en «redactor» cada vez que se pide un PDF junto a esa subcarpeta.
-        struct VeLaSubcarpeta(RefCell<Vec<String>>);
+        struct VeLaSubcarpeta(Mutex<Vec<String>>);
         impl Pdf for VeLaSubcarpeta {
             fn generar(&self, _: &Text, ruta: &Path, _: &str) -> Result<(), String> {
                 if let Ok(d) = fs::read_dir(ruta.with_file_name(informe::SUBCARPETA_REDACTOR)) {
-                    self.0.borrow_mut().extend(
+                    self.0.lock().unwrap().extend(
                         d.flatten()
                             .map(|e| e.file_name().to_string_lossy().into_owned()),
                     );
@@ -7747,15 +7881,15 @@ mod pruebas {
             Some("redaccion")
         );
         todas_las_partes(&mut p);
-        let pdf = VeLaSubcarpeta(RefCell::new(Vec::new()));
+        let pdf = VeLaSubcarpeta(Mutex::new(Vec::new()));
         let r = p.armar_informe(&HttpFalso::default(), &pdf);
         assert!(r.ok && r.completo, "{}", r.mensaje);
         let quien = chatcog::specs::provider_name(&redactor);
         let (imagen, paquete) = (format!("{quien} — 1.png"), format!("{quien} — 2.zip"));
         assert!(
-            pdf.0.borrow().contains(&imagen),
+            pdf.0.lock().unwrap().contains(&imagen),
             "la imagen ya está en «redactor» al pedir el PDF: {:?}",
-            pdf.0.borrow()
+            pdf.0.lock().unwrap()
         );
         let carpeta = r.ruta.unwrap();
         let sub = carpeta.join(informe::SUBCARPETA_REDACTOR);
@@ -8018,6 +8152,61 @@ mod pruebas {
         let r = p.comprobar_urls(&http).unwrap();
         assert!(r.ya_comprobadas);
         assert_eq!(http.0.lock().unwrap().len(), pedidas_antes + 5);
+    }
+
+    // PART-079 (VER-009): las URL de todos los verificadores se piden juntas, y la que citan dos, una sola vez; cada
+    // verificación conserva sus hechos, en su orden.
+    #[test]
+    fn urls_las_de_dos_verificadores_se_piden_juntas_y_sin_repetir() {
+        /// Cada pedido espera a que las cinco distintas estén en curso.
+        #[derive(Default)]
+        struct Juntas(std::sync::Mutex<Vec<String>>, std::sync::Condvar);
+        impl Http for Juntas {
+            fn pedir(&self, url: &str, _: &str, _: Duration) -> Result<u16, String> {
+                let mut g = self.0.lock().unwrap();
+                g.push(url.to_string());
+                self.1.notify_all();
+                let espera = Duration::from_secs(2);
+                let (_g, r) = self
+                    .1
+                    .wait_timeout_while(g, espera, |g| g.len() < 5)
+                    .unwrap();
+                assert!(!r.timed_out(), "no se pidieron juntas");
+                Ok(200)
+            }
+        }
+        let c = Carpeta::nueva("urls-juntas");
+        let mut p = ronda_hasta_la_redaccion(&c.0);
+        let http = Juntas::default();
+        let r = p.comprobar_urls(&http).unwrap();
+        let mut pedidas = http.0.lock().unwrap().clone();
+        pedidas.sort();
+        assert_eq!(
+            pedidas,
+            [
+                "https://a.org",
+                "https://b.org/404",
+                "https://c.org/sin-head",
+                "https://d.org/otra",
+                "https://x.invalid/p"
+            ]
+        );
+        let campo = |h: &Hecho, n| h.texto(n).unwrap().to_string_lossy().into_owned();
+        let urls: Vec<String> = r.urls.iter().map(|h| campo(h, "url")).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://a.org",
+                "https://x.invalid/p",
+                "https://b.org/404",
+                "https://c.org/sin-head",
+                "https://a.org",
+                "https://d.org/otra"
+            ]
+        );
+        assert!(r.urls.iter().all(|h| h.entero("codigo") == Some(200)));
+        let de = |i: usize| campo(&r.urls[i], "salidaVerificadorId");
+        assert!(de(0) == de(3) && de(4) == de(5) && de(0) != de(4));
     }
 
     // D21, medición a mano (D16): registrar_capturas del integrador y de los verificadores sobre la

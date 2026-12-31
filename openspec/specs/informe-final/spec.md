@@ -70,7 +70,7 @@ Propósito: armar desde el registro un informe trazable en Markdown y PDF tamañ
 - Plataforma: windows
 
 ### INF-010 · Carpeta con md, PDF y respuestas
-- Qué hace: crea la carpeta; escribe primero el `.md` y luego el PDF; en «Respuestas de los investigadores» guarda cada respuesta del pool, en el orden del pool, como «n - Proveedor» en `.md` y PDF (nunca las salidas de investigador); si una falla, las demás se escriben y «FALTAN - respuestas sin PDF.txt» la nombra.
+- Qué hace: crea la carpeta; escribe primero todos los `.md` y luego los PDF, varios a la vez (PART-079); en «Respuestas de los investigadores» guarda cada respuesta del pool, en el orden del pool, como «n - Proveedor» en `.md` y PDF (nunca las salidas de investigador); si una falla, las demás se escriben y «FALTAN - respuestas sin PDF.txt» la nombra.
 - Condición y resultado observable: mensaje «Carpeta del informe: {ruta}. El informe está en .md y en PDF. {n} respuestas de investigador, cada una en .md y en PDF.»; si el PDF falla, «… El informe quedó solo en Markdown: no se pudo generar el PDF ({error}). …».
 - Fuente: motor/Runtime/Puerta.cs:1121-1133 ; motor/Runtime/Puerta.cs:1149-1235 ; motor/Runtime/InformeFinal.cs:496 ; motor/Runtime/InformeFinal.cs:530-535
 - Prueba: vector — motor/Tests/PuertaPruebas.cs:315 (SiFallaElPdfDeUnaRespuestaLasDemasSeEscribenYFaltanLaNombra) ; motor/Tests/Referencias.g.cs:612 (NombresRespuesta)
