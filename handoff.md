@@ -17,6 +17,12 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
   - Siete respuestas y seis revisiones: con «Seguir sin Consensus», el prompt del integrador se arma, y la respuesta de MiniMax queda en el registro y no llega al integrador.
   - Siete respuestas y siete revisiones: el prompt del integrador no se arma («no está en el pool de investigadores»). Queda abandonar la ronda, o terminarla antes de actualizar.
 
+## Verus, solo al demostrar (2026-12-31, rama `claude/project-thread-gwoabs`)
+
+- crates/verificado ya no trae vstd a la app: es opcional y la enciende solo el CI, con `--features verificado/verus` (ADR-0015). Comprobación: `perl scripts/check_verus.pl`.
+- La app sigue compilando vstd por ChatCOG v0.1.1: `cargo tree -p app --target x86_64-pc-windows-msvc -i vstd`. Cuando ChatCOG publique la versión que lo quita, el PR que suba el tag regenera crates/app/src/licencias.txt.
+- Va sin fusionar, después de que Juan mueva sus carpetas, junto con el PR 6.
+
 ## Lo que va en un PR posterior (D128)
 
 - La línea ARCHIVO se busca solo en la primera línea con texto. Consensus puso antes un título, y la app avisó que no confirmó la lectura aunque las marcas eran correctas.

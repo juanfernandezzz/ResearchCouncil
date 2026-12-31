@@ -62,13 +62,15 @@ jobs:
         run: |
           if [ -n "$(git ls-files .cargo)" ]; then echo "::error::.cargo/ es de la máquina local: no se sube"; exit 1; fi
           cargo metadata --locked --format-version 1 > /dev/null
+      - name: lo demostrado es lo que se compila, y verificado no trae Verus (ADR-0015)
+        run: perl scripts/check_verus.pl
       - name: la Ayuda nombra las licencias de todo lo que se enlaza
         run: bash scripts/licencias.sh | diff crates/app/src/licencias.txt -
       - name: cargo verus verify
         run: |
           echo "::add-matcher::.github/verus-matcher.json"
           set -o pipefail
-          cargo verus verify -p verificado 2>&1 | tee "$RUNNER_TEMP/verus.txt"
+          cargo verus verify -p verificado --features verificado/verus 2>&1 | tee "$RUNNER_TEMP/verus.txt"
       - name: resumen
         if: always()
         run: |
