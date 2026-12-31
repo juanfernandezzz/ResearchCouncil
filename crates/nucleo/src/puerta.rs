@@ -2265,14 +2265,26 @@ impl Puerta {
         let pool = self.pool_de_la_ronda()?;
         let (leido, ronda, pregunta, tabla) = self.tabla_de_ronda(&strs(&pool), "integrador")?;
         let token = (self.nuevo_id)();
-        let (mut unidades, marcas) = revision_pares::marcas_intercaladas(
-            &prompts::armar_archivo_integrador(&tabla.para_prompt).to_utf16(),
-            &token,
-            INTERVALO_MARCA,
-        );
         let marca_fin = format!("[[CC-MARCA-FIN-{token}]]");
-        unidades.extend(format!("\n{marca_fin}\n").encode_utf16());
-        let archivo = Text::from_utf16(&unidades);
+        let con_marcas = |cuerpo: &Text| {
+            let (mut unidades, marcas) =
+                revision_pares::marcas_intercaladas(&cuerpo.to_utf16(), &token, INTERVALO_MARCA);
+            unidades.extend(format!("\n{marca_fin}\n").encode_utf16());
+            (Text::from_utf16(&unidades), marcas)
+        };
+        let tabla = prompts::armar_archivo_integrador(&tabla.para_prompt);
+        let (mut archivo, mut marcas) = con_marcas(&tabla);
+        let mut aviso = None;
+        // INT-011: la lista de fuentes va tras la tabla solo si el archivo entero cabe en la página del integrador.
+        if let Some(fuentes) = self.fuentes_de_la_ronda(&leido, &ronda, &strs(&pool)) {
+            let con_lista = con_marcas(&concatenar(&[&tabla, &"\n\n".into(), &fuentes]));
+            let techo = chatcog::specs::max_file_bytes(&self.specs, &self.roles.integrador);
+            if techo.is_none_or(|t| con_lista.0.as_bytes().len() <= t) {
+                (archivo, marcas) = con_lista;
+            } else {
+                aviso = Some("El archivo va sin la lista de fuentes de cada respuesta: con ella no cabía en la página del integrador.".to_string());
+            }
+        }
         let nombre = format!(
             "integrador-{}-{}.txt",
             self.sello_de_archivo(),
@@ -2296,8 +2308,42 @@ impl Puerta {
             marca_primera: marcas.first().cloned().unwrap_or_else(|| marca_fin.clone()),
             marca_ultima: marca_fin,
             sello_verificaciones: Vec::new(),
-            aviso: None,
+            aviso,
         })
+    }
+
+    /// INT-011: la lista de fuentes con la última respuesta de cada uno y sus P. None si ninguna trae enlaces.
+    fn fuentes_de_la_ronda(
+        &self,
+        leido: &RegistroLeido,
+        ronda: &Hecho,
+        pool: &[&str],
+    ) -> Option<Text> {
+        let id = ronda.texto("id").cloned().unwrap_or_default();
+        let mut ultimas: HashMap<&str, &Text> = HashMap::new();
+        for r in leido.hechos.iter().filter(|h| es_de(h, "respuesta", &id)) {
+            if let (Some(p), Some(r)) =
+                (r.texto("proveedorId").and_then(Text::as_str), r.texto("id"))
+            {
+                ultimas.insert(p, r);
+            }
+        }
+        let mut citas: Vec<(String, Vec<Text>)> = codigos_de_la_ronda(leido, &id, pool)
+            .into_iter()
+            .filter_map(|(proveedor, codigo)| {
+                let respuesta = *ultimas.get(proveedor.as_str())?;
+                let urls = leido
+                    .hechos
+                    .iter()
+                    .filter(|h| h.tipo() == "cita" && h.texto("respuestaId") == Some(respuesta))
+                    .filter_map(|h| h.texto("url").cloned())
+                    .collect();
+                Some((codigo, urls))
+            })
+            .collect();
+        citas.sort_by_key(|(p, _)| p[1..].parse::<usize>().unwrap_or(usize::MAX));
+        let d = revision_pares::Delatores::de_la_ronda(&self.specs, &strs(&self.pool));
+        revision_pares::lista_de_fuentes(&citas, &d)
     }
 
     /// El prompt del integrador tal como lo lee el investigador, con el archivo adjunto incluido.
@@ -9008,6 +9054,74 @@ Ronda: r{i}
         assert!(
             md.contains("\nArmado con ResearchCouncil 9.9.9 y el motor ChatCOG v8.8.8\n"),
             "{md}"
+        );
+    }
+
+    /// INT-011: el archivo del integrador trae, tras la tabla, qué fuentes cita cada respuesta, con los P de la ronda. Si
+    /// con la lista no cabe en su página, va sin ella y la app lo dice.
+    #[test]
+    fn el_archivo_del_integrador_trae_las_fuentes_de_cada_respuesta() {
+        let c = Carpeta::nueva("fuentes-integrador");
+        let (mut p, lotes) = ronda_hasta_la_integracion(&c.0);
+        let mut con_fuentes: Vec<Lectura> = lote(&lotes, "investigacion")
+            .into_iter()
+            .filter(|l| ["gemini", "claude"].contains(&l.id.as_str()))
+            .collect();
+        for l in &mut con_fuentes {
+            let propia = if l.id == "gemini" { "una" } else { "otra" };
+            l.html = Some(
+                format!(
+                    r#"<p>Dato <a href="https://ejemplo.org/comun">1</a> <a href="https://ejemplo.org/{propia}-propia">2</a></p>"#
+                )
+                .into(),
+            );
+        }
+        let ronda = p.ronda_actual.clone().unwrap();
+        let refs: Vec<&Lectura> = con_fuentes.iter().collect();
+        p.escribir_respuestas(&ronda, &refs, &confirmada).unwrap();
+        let a = p.armar_integrador().unwrap();
+        let archivo = a.cuerpo_archivo.to_string_lossy().into_owned();
+        let sin_marcas: Vec<&str> = archivo
+            .lines()
+            .filter(|l| !l.starts_with("[[CC-"))
+            .collect();
+        let desde = sin_marcas
+            .iter()
+            .position(|l| *l == revision_pares::ENCABEZADO_FUENTES)
+            .unwrap_or_else(|| panic!("{archivo}"));
+        assert!(sin_marcas[0].starts_with("H1|"), "{archivo}");
+        let sello = p_del_sello(&c.0, &p);
+        let mut dos = [sello["gemini"].clone(), sello["claude"].clone()];
+        dos.sort();
+        let lista = &sin_marcas[desde + 1..];
+        assert!(
+            lista.contains(&format!("{}|https://ejemplo.org/comun", dos.join(",")).as_str()),
+            "{lista:?}"
+        );
+        assert!(
+            lista.contains(&format!("{}|https://ejemplo.org/una-propia", sello["gemini"]).as_str()),
+            "{lista:?}"
+        );
+        assert_eq!(a.aviso, None);
+
+        let techo = a.cuerpo_archivo.as_bytes().len() - 1;
+        assert_eq!(p.roles.integrador, "deepseek");
+        p.usar_specs(datos::SPECS_JSON.replacen(
+            "\"limiteArchivoBytes\":90000",
+            &format!("\"limiteArchivoBytes\":{techo}"),
+            1,
+        ));
+        let a = p.armar_integrador().unwrap();
+        assert!(
+            !a.cuerpo_archivo
+                .to_string_lossy()
+                .contains(revision_pares::ENCABEZADO_FUENTES)
+        );
+        assert_eq!(
+            a.aviso.as_deref(),
+            Some(
+                "El archivo va sin la lista de fuentes de cada respuesta: con ella no cabía en la página del integrador."
+            )
         );
     }
 
