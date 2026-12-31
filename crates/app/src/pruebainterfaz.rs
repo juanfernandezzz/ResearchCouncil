@@ -614,6 +614,8 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
             && i.filas.iter().any(|f| f.actual)
     };
     hasta(30, || lista(i) && !ui.get_ocupado()).await;
+    // En la etapa Pregunta aparece el campo de la pregunta y baja la lista: se arrastra cuando ya está en su sitio.
+    esperar(300).await;
     comprobar_ronda(a, i, "el cambio se aplica al abandonar la ronda", &sin_grok);
     arrastrar_una_fila(a, i).await;
     Ok(())
@@ -676,9 +678,11 @@ async fn arrastrar_una_fila(a: &mut Anotador, i: &Rc<Interfaz>) {
             )),
         "arrastrar una fila la mueve y guarda el orden",
         &format!(
-            "antes [{}], después [{}]; al frente «{actual_antes}» y después «{actual_despues}»; apariencia.json {archivo}",
+            "antes [{}], después [{}]; al frente «{actual_antes}» y después «{actual_despues}»; la lista en y {}, y al terminar en {}; apariencia.json {archivo}",
             antes.join(","),
-            despues.join(",")
+            despues.join(","),
+            y - 24.0,
+            ui.get_filas_y()
         ),
     );
     // Una fila que no está al frente: así el clic tiene algo que cambiar.
