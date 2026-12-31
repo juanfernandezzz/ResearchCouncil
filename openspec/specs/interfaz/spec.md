@@ -91,7 +91,7 @@ Propósito: mostrar la ronda por etapas con el estado de cada panel, dar navegac
 - Plataforma: ambas
 
 ### IFZ-013 · Clases de ancho y cajón
-- Qué hace: según el ancho de la ventana, en dp de Material 3 (D3), aplica «ancha» desde 840, «angosta» por debajo de 840 y «compacta» por debajo de 600; las secciones «Ronda», «Historial», «Ajustes» y «Ayuda» se abren desde el riel o desde el cajón «Menú»; el cajón aparta la página mientras está abierto y se cierra al elegir o al tocar el fondo; en la clase compacta, los menús se abren como hoja abajo.
+- Qué hace: según el ancho de la ventana, en dp de Material 3 (D3), aplica «ancha» desde 840, «angosta» por debajo de 840 y «compacta» por debajo de 600; las secciones «Ronda», «Historial», «Ajustes» y «Ayuda» se abren desde el riel o desde el cajón «Menú»; el cajón aparta la página mientras está abierto y se cierra al elegir o al tocar el fondo; «Ronda» lleva a la pantalla de inicio si no hay una empezada (RON-023); ninguna sección se sale del ancho de la ventana, tampoco por lo que miden las ocultas (PART-085); en la clase compacta, los menús se abren como hoja abajo.
 - Condición y resultado observable: con la ventana a menos de 600 de ancho, «Menú» abre el cajón con las cuatro secciones.
 - Fuente: unity/Assets/Interfaz/Aplicacion.cs:30 ; unity/Assets/Interfaz/Aplicacion.cs:112-118 ; unity/Assets/Interfaz/Aplicacion.cs:269-291 ; unity/Assets/Interfaz/Aplicacion.cs:299-310 ; unity/Assets/Interfaz/Resources/Interfaz/Ronda.uxml:188-191 ; unity/Assets/Interfaz/PantallaRonda.cs:1432-1444
 - Prueba: manual — 1. Angostar la ventana a menos de 600. 2. Tocar «Menú» y elegir «Historial». 3. Comprobar que el cajón se cierra y se ve el historial.

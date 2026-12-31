@@ -10,3 +10,6 @@ Una casilla por parte. Cada una se marca cuando su evidencia está en PLAN_EVIDE
 - [ ] PART-081 · Cada ronda guarda con qué consejo se abrió, y un consejo nuevo se aplica sin reabrir la app. Plan: plans/PART81_PLAN.ai.md
 - [ ] PART-082 · Si falla quien integra, verifica o redacta, la persona lo reemplaza y la ronda sigue. Plan: plans/PART82_PLAN.ai.md
 - [ ] PART-083 · El informe, los prompts y los avisos dicen cuántas respuestas hubo de verdad. Plan: plans/PART83_PLAN.ai.md
+- [ ] PART-084 · Las reglas de la pantalla de inicio viven en el núcleo: quién puede tener cada lugar, qué pasa al mover a alguien y las distribuciones con nombre. Plan: plans/PART84_PLAN.ai.md
+- [ ] PART-085 · La app muestra en una pantalla quién hace qué, y se cambia arrastrando o con el teclado. Plan: plans/PART85_PLAN.ai.md
+- [ ] PART-086 · Una ronda empieza cuando la persona confirma el resumen, y sin una en curso no se abre ninguna página. Plan: plans/PART86_PLAN.ai.md

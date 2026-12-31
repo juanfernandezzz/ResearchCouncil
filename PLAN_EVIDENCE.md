@@ -255,3 +255,45 @@ AC 6 de PART-081: buscar la última ronda y su paso, en release, mediana de 15, 
 | 51 | 25,3 ms | 2,0 ms |
 
 Con dos conversaciones no hay ganancia: la diferencia, medio milisegundo, puede ser ruido.
+
+## PART-084, 085 y 086 · la pantalla de inicio (lote 8)
+
+Rojo, quitando cada pieza del código nuevo (`cargo test -p nucleo --lib`, sin privilegios de administrador):
+
+```
+sin mirar los dos lados de un intercambio    los_limites_de_cada_pagina_impiden_y_no_se_mueve_nadie ... FAILED
+                                             mover_a_ofrece_cada_destino_con_su_motivo ... FAILED
+un archivo ilegible leído como vacío         las_distribuciones_se_guardan_se_reemplazan_y_se_borran ... FAILED
+soltar también una ronda sin terminar        empezar_otra_solo_suelta_una_ronda_terminada ... FAILED
+```
+
+Verde:
+
+```
+nucleo        test result: ok. 312 passed; 0 failed; 4 ignored
+app           cargo check y clippy para x86_64-pc-windows-msvc, sin avisos
+```
+
+La ventana se dibujó y se manejó en Linux, sin Windows ni páginas, con el mismo `ventana.rs` y el dibujante por software de Slint 1.18.1 (letra Inter, estilo fluent):
+
+```
+teclado    F4, Tab, Tab, Enter: abre «Mover a…» de ChatGPT; Tab, Enter: «ChatGPT integra. Kimi investiga.»; Enter: vuelve a abrir el menú de ChatGPT
+arrastre   soltar chatgpt en integra sobre «kimi»: «ChatGPT integra. Kimi investiga.»
+```
+
+Ahí aparecieron dos defectos. El primero ya estaba en `4334b11`:
+
+```
+ancho del contenido en una ventana de 420 px     antes 578, con los botones fuera de la vista; ahora 420
+Enter en un diálogo abierto por otro             antes no hacía nada, sin foco; ahora cancela
+```
+
+La revisión independiente encontró otros seis. El que se pudo reproducir en Linux:
+
+```
+soltar ChatGPT sobre el pie de una ventana de 1280x600    antes «ChatGPT verifica. Perplexity investiga.», con Perplexity tapado; ahora no se mueve nadie
+```
+
+Los otros cinco salen de leer el código: volver a los puestos mientras se pega la pregunta, navegaciones heredadas de la ronda anterior, «Ronda» al arrancar sin armar la pantalla, el aviso de sesión de a una página, y la confirmación sin decir quién va sin skills en los demás puestos (este, con su prueba del núcleo). Los cuatro primeros están corregidos sin haberlos visto fallar.
+
+Falta, porque solo corre en Windows: `pruebainterfaz` y `pruebaronda` adaptadas a esta pantalla están compiladas y sin ejecutar. Hasta verlas en verde en el CI, las tres casillas siguen sin marcar. Tampoco se probó con las páginas reales.

@@ -70,17 +70,17 @@ Propósito: las pruebas que trae la app compilada (autoprueba del panel, prueba 
 - Plataforma: ambas
 
 ### PRU-010 · Prueba de la interfaz: fase 1
-- Qué hace: comprueba que sin archivo de selección arranca la guía sin riel en «Paso 1 de 2: tu consejo»; que F1 no saca de la guía; que seis combinaciones inválidas se rechazan con su texto en el color del problema y sin escribir el archivo; que una válida escribe el archivo y dice «Guardado.»; el paso 2; que la sesión se deduce: «Sesión abierta» con compositor y «Sin sesión…» sin él; siembra una ronda; y al terminar la guía, la Ronda a la vista con el riel o, en la clase compacta, con el botón «Menú».
-- Condición y resultado observable: líneas «OK combinación válida» y «OK sesión deducida, con compositor».
-- Fuente: unity/Assets/Interfaz/PruebaInterfaz.cs:131-203
-- Prueba: manual — 1. Correr la fase 1 como en PRU-009 sobre una carpeta vacía. 2. Comprobar sus líneas.
+- Qué hace: sin archivo de selección arranca la bienvenida, sin riel; F1 no saca de ella; la sesión se deduce: «Sesión abierta» con compositor y «Sin sesión…» sin él. Al terminar, la pantalla de inicio con «Recomendada» y sin abrir páginas. En ella: la marca de skills, arrastrar a un proveedor sobre otro, «Mover a…» con el teclado y el foco que lo sigue, un puesto impedido con su motivo, los cinco casos en que falta un puesto, guardar, usar, reemplazar y borrar una distribución, y el resumen con «Volver». Después empieza la ronda, siembra una en el registro y la ve en el Historial.
+- Condición y resultado observable: líneas «OK arrastrar a un proveedor sobre otro los intercambia y queda guardado» y «OK sesión deducida, con compositor».
+- Fuente: crates/app/src/pruebainterfaz.rs (fase1, comprobar_el_inicio)
+- Prueba: automática — el CI, trabajo `interfaz`
 - Plataforma: ambas
 
 ### PRU-011 · Prueba de la interfaz: fases 2 y 3
-- Qué hace: fase 2: al reabrir, arranca en la Ronda sin la guía; con un tamaño de texto ilegible usa «El del sistema» y conserva «Oscuro»; aplica el consejo guardado; restaura la ronda en «Investigación · 2 de 7» con «Capturar los que terminaron (0)»; Ajustes muestra lo guardado y la carpeta de datos; un cambio dice «Guardado. Se aplica la próxima vez que abras ResearchCouncil.» y no se aplica antes de reabrir. Fase 3: el cambio quedó aplicado, y con un archivo de apariencia sin tamaño se conserva el tema.
-- Condición y resultado observable: en la fase 3, la línea «OK el cambio se aplica al reabrir».
-- Fuente: unity/Assets/Interfaz/PruebaInterfaz.cs:207-245
-- Prueba: manual — 1. Correr las fases 2 y 3 tras la fase 1. 2. Comprobar sus líneas.
+- Qué hace: fase 2: con una ronda en curso, al reabrir se entra a ella con su consejo, en «Investigación · 2 de 7»; con un tamaño de texto ilegible usa «El del sistema» y conserva «Oscuro»; los puestos elegidos siguen, un cambio se guarda y no toca la ronda abierta; al abandonarla se vuelve a la pantalla de inicio, y la siguiente lleva los puestos nuevos. Fase 3: sin una ronda en curso, la pantalla de inicio con esos puestos y ninguna página; desde ahí se empieza. El contenido llena la ventana en las tres clases de ancho.
+- Condición y resultado observable: en la fase 3, la línea «OK al reabrir sin una ronda en curso, la pantalla de inicio sin abrir páginas».
+- Fuente: crates/app/src/pruebainterfaz.rs (fase2, fase3)
+- Prueba: automática — el CI, trabajo `interfaz`
 - Plataforma: ambas
 
 ### PRU-012 · Prueba de la ronda por línea de comandos
