@@ -280,6 +280,23 @@ impl Reparto {
         Ok(r)
     }
 
+    /// Soltar a `id` en un lugar: si está lleno, por quien quedó debajo; si no, se suma. En un puesto único es siempre
+    /// un intercambio. None: no cambia nada, o el lugar está lleno y no quedó sobre nadie.
+    pub fn al_soltar(&self, id: &str, g: Grupo, sobre: &str) -> Option<Movimiento> {
+        let lleno = match g {
+            Grupo::Investigan => self.investigan.len() >= ronda::MAX_INVESTIGADORES,
+            Grupo::Verifican => self.verifican.len() >= MAX_VERIFICADORES,
+            _ => false,
+        };
+        if self.lugares(id).contains(&g) || sobre == id {
+            None
+        } else if lleno && !sobre.is_empty() {
+            Some(Movimiento::PorOtro(sobre.into()))
+        } else {
+            Some(Movimiento::A(g))
+        }
+    }
+
     /// Por qué no se puede empezar todavía.
     pub fn falta(&self) -> Option<&'static str> {
         if self.investigan.len() < ronda::MIN_INVESTIGADORES {
@@ -795,6 +812,24 @@ mod pruebas {
                 assert_eq!(mover(&r, &id, m).err(), no, "{id}: {t}");
             }
         }
+    }
+
+    #[test]
+    fn soltar_en_un_lugar_lleno_intercambia_y_con_cupo_suma() {
+        let r = recomendado();
+        assert_eq!(
+            r.al_soltar("grok", Verifican, "qwen"),
+            Some(PorOtro("qwen".into()))
+        );
+        assert_eq!(r.al_soltar("grok", Verifican, ""), Some(A(Verifican)));
+        assert_eq!(r.al_soltar("grok", Integra, "kimi"), Some(A(Integra)));
+        assert_eq!(r.al_soltar("grok", Investigan, "muse"), None);
+        let seis = mover(&r, "grok", A(Fuera)).unwrap();
+        assert_eq!(
+            seis.al_soltar("grok", Investigan, "muse"),
+            Some(A(Investigan))
+        );
+        assert_eq!(seis.al_soltar("muse", Fuera, "grok"), Some(A(Fuera)));
     }
 
     #[test]

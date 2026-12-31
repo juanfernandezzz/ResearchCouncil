@@ -135,17 +135,6 @@ pub fn ids_en_orden_del_archivo(specs: &str) -> Vec<String> {
         .collect()
 }
 
-/// PART-055 (AC5): los de la ronda cuya «clase» en las specs es `clase` («investigador» u «operador»), en el orden
-/// del pool. Uno sin clase no está en ninguna de las dos: puede ir en cualquier lugar.
-pub fn ids_de_clase(specs: &str, clase: &str) -> Vec<String> {
-    let mut v = ids_de_la_ronda(specs);
-    v.retain(|id| {
-        matches!(spec(specs, id), Some(Value::Object(o)) if o.iter().any(|(k, v)| k.as_str() == Some("clase")
-            && matches!(v, Value::Text(t) if t.as_str() == Some(clase))))
-    });
-    v
-}
-
 /// Los que son solo panel, en el orden de las specs.
 pub fn ids_solo_panel(specs: &str) -> Vec<String> {
     let mut v = ids_de_specs(specs);
@@ -391,24 +380,19 @@ mod pruebas {
 
     // PART-066 (AC6): lo que la ronda sabe de cada proveedor está aparte de lo que el motor sabe de su página.
     #[test]
-    fn cada_proveedor_del_motor_tiene_su_clase_y_sus_terminos() {
+    fn cada_proveedor_del_motor_tiene_sus_terminos_y_su_marca_de_skills() {
         for (id, spec) in chatcog::specs::all(chatcog::specs::SPECS) {
             let id = id.as_str().unwrap();
             let Value::Object(o) = spec else {
                 panic!("{id}")
             };
-            for clave in ["clase", "terminos", "dominios", "enLaRonda"] {
+            for clave in ["skills", "terminos", "dominios", "enLaRonda"] {
                 assert!(
                     o.iter().all(|(k, _)| k.as_str() != Some(clave)),
                     "{id} trae {clave} en el motor"
                 );
             }
-            assert!(
-                ["investigador", "operador"]
-                    .iter()
-                    .any(|c| ids_de_clase(&SPECS_JSON, c).iter().any(|i| i == id)),
-                "{id} no tiene clase"
-            );
+            assert!(skills(&SPECS_JSON, id).is_some(), "{id} no tiene marca");
             assert!(
                 !terminos_de(&SPECS_JSON, id).is_empty(),
                 "{id} no tiene términos"

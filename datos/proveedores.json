@@ -1,63 +1,51 @@
 {
-  "_nota": "Lo que la ronda necesita saber de cada proveedor del specs.json de ChatCOG: su «clase» (investigador u operador, PART-055), si su página permite usar «skills» (dato de Juan del 2026-12-31; sin el campo, no se sabe), los «terminos» que lo delatan en un texto, los «dominios» donde publica su agente (PART-057), «citaConSuDominio»: true si cita con enlaces a su propia página (PART-075) y, si es solo un panel, «enLaRonda»: false (PART-030). Cómo es su página lo dice el motor.",
+  "_nota": "Lo que la ronda necesita saber de cada proveedor del specs.json de ChatCOG: si su página permite usar «skills» (dato de Juan del 2026-12-31; sin el campo, no se sabe), los «terminos» que lo delatan en un texto, los «dominios» donde publica su agente (PART-057), «citaConSuDominio»: true si cita con enlaces a su propia página (PART-075) y, si es solo un panel, «enLaRonda»: false (PART-030). Cómo es su página lo dice el motor.",
   "proveedores": {
     "chatgpt": {
-      "clase": "investigador",
       "skills": true,
       "terminos": ["OpenAI", "ChatGPT", "GPT-5", "GPT-4", "GPT"]
     },
     "glm": {
-      "clase": "operador",
       "skills": false,
       "terminos": ["GLM", "Zhipu", "Z.ai"]
     },
     "claude": {
-      "clase": "investigador",
       "skills": true,
       "terminos": ["Anthropic", "Claude", "Sonnet", "Opus", "Haiku"]
     },
     "gemini": {
-      "clase": "investigador",
       "skills": true,
       "terminos": ["Google", "Gemini", "DeepMind", "Bard"]
     },
     "grok": {
-      "clase": "investigador",
       "skills": true,
       "terminos": ["Grok", "xAI"]
     },
     "mistral": {
-      "clase": "investigador",
       "skills": true,
       "terminos": ["Mistral"]
     },
     "qwen": {
-      "clase": "operador",
       "skills": false,
       "terminos": ["Qwen3", "Qwen", "Alibaba"]
     },
     "kimi": {
-      "clase": "operador",
       "skills": true,
       "terminos": ["Kimi", "Moonshot"]
     },
     "deepseek": {
-      "clase": "operador",
       "skills": false,
       "terminos": ["DeepSeek"]
     },
     "perplexity": {
-      "clase": "operador",
       "skills": false,
       "terminos": ["Perplexity", "Sonar"]
     },
     "muse": {
-      "clase": "investigador",
       "skills": true,
       "terminos": ["Muse", "Meta AI"]
     },
     "consensus": {
-      "clase": "investigador",
       "skills": false,
       "terminos": ["Consensus.app", "Consensus AI", "Consensus Pro", "Consensus Meter", "Consensus NLP"],
       "citaConSuDominio": true

@@ -80,9 +80,9 @@ pub fn pegado_sin_anotar(fallos: &[(String, String)]) -> Option<String> {
     ))
 }
 pub const DIALOGO_ABANDONAR_TITULO: &str = "Abandonar la ronda";
-pub const DIALOGO_ABANDONAR_TEXTO: &str = "La ronda queda en el registro y en el Historial, y vuelves a la etapa Pregunta. No se puede retomar.";
+pub const DIALOGO_ABANDONAR_TEXTO: &str = "La ronda queda en el registro y en el Historial. Vuelves a la pantalla de inicio. No se puede retomar.";
 pub const DIALOGO_ABANDONAR_BOTON: &str = "Abandonar la ronda";
-pub const ABANDONADA: &str = "Ronda abandonada. Escribe la pregunta nueva.";
+pub const ABANDONADA: &str = "Ronda abandonada. Queda en el Historial.";
 
 // RON-020 (PART-076): seguir la ronda sin un investigador que falta capturar.
 pub const RETIRO_MENU: &str = "Seguir sin un investigador…";
@@ -478,26 +478,6 @@ pub fn consejo(conocidos: &[&str], investigadores: &[&str], roles: &RolesElegido
         .collect()
 }
 
-/// PART-055 (AC5): un operador entre los investigadores o un investigador en un rol, según su clase en las specs.
-pub fn fuera_de_clase(
-    investigadores: &[&str],
-    roles: &RolesElegidos,
-    investigan: &[&str],
-    operan: &[&str],
-) -> Option<String> {
-    let nombre = chatcog::specs::provider_name;
-    investigadores
-        .iter()
-        .find(|id| operan.contains(id))
-        .map(|id| format!("{} solo puede ser operador.", nombre(id)))
-        .or_else(|| {
-            operadores(roles)
-                .into_iter()
-                .find(|id| investigan.contains(id))
-                .map(|id| format!("{} solo puede ser investigador.", nombre(id)))
-        })
-}
-
 /// RON-006 e INV-RON-002: el error que impide guardar este consejo, o None.
 pub fn validar_consejo(investigadores: &[&str], roles: &RolesElegidos) -> Option<String> {
     let v = roles.verificadores();
@@ -527,26 +507,12 @@ pub fn guardar(
     roles: &RolesElegidos,
     guardado_en: &str,
 ) -> Result<String, String> {
-    guardar_con(conocidos, investigadores, roles, guardado_en, &[], &[])
-}
-
-/// Como `guardar`, con la clase de cada proveedor (PART-055): `investigan` solo investigan y `operan` solo operan.
-pub fn guardar_con(
-    conocidos: &[&str],
-    investigadores: &[&str],
-    roles: &RolesElegidos,
-    guardado_en: &str,
-    investigan: &[&str],
-    operan: &[&str],
-) -> Result<String, String> {
     let elegidos: Vec<&str> = investigadores
         .iter()
         .copied()
         .filter(|id| conocidos.contains(id))
         .collect();
-    if let Some(e) = fuera_de_clase(&elegidos, roles, investigan, operan)
-        .or_else(|| validar_consejo(&elegidos, roles))
-    {
+    if let Some(e) = validar_consejo(&elegidos, roles) {
         return Err(e);
     }
     let cadena = |s: &str| {
@@ -1087,40 +1053,17 @@ mod pruebas {
         assert!(!recordatorio("revision-pares").contains("sin búsqueda web"));
     }
 
-    /// PART-055 (AC5): uno fuera de su clase no se guarda; al leer una selección guardada, se descarta como un id
-    /// desconocido (RON-005).
+    /// RON-018: un proveedor puede tener cualquier lugar; lo guardado se lee igual.
     #[test]
-    fn un_proveedor_fuera_de_su_clase_no_se_guarda_y_al_leer_se_descarta() {
-        let investigan = ["chatgpt", "gemini", "claude", "grok", "mistral", "muse"];
-        let operan = ["kimi", "qwen", "deepseek", "perplexity", "glm"];
-        let conocidos: Vec<&str> = investigan.iter().chain(&operan).copied().collect();
-        let guardar = |inv: &[&str], r: &RolesElegidos| {
-            guardar_con(
-                &conocidos,
-                inv,
-                r,
-                "2026-12-13T12:00:00.000Z",
-                &investigan,
-                &operan,
-            )
-        };
-        let defecto = RolesElegidos::por_defecto();
+    fn un_consejo_cruzado_se_guarda_y_se_lee_igual() {
+        let roles = RolesElegidos::new("claude", "qwen", "deepseek", "glm");
+        let investigan = ["chatgpt", "perplexity", "kimi"];
+        let guardado = guardar(&CONOCIDOS, &investigan, &roles, "x").unwrap();
+        let leidos = leer_roles(Some(&guardado), &CONOCIDOS);
+        assert_eq!(leidos, roles);
         assert_eq!(
-            guardar(&["chatgpt", "perplexity"], &defecto),
-            Err("Perplexity solo puede ser operador.".into())
-        );
-        let claude_integra = RolesElegidos::new("claude", "qwen", "deepseek", "glm");
-        assert_eq!(
-            guardar(&["chatgpt", "gemini"], &claude_integra),
-            Err("Claude solo puede ser investigador.".into())
-        );
-        assert!(guardar(&["chatgpt", "gemini"], &defecto).is_ok());
-        let guardado = r#"{"investigadores":["chatgpt","perplexity","gemini"],"integrador":"claude","verificador1":"qwen","verificador2":"deepseek","redactor":"muse"}"#;
-        let roles = leer_roles(Some(guardado), &operan);
-        assert_eq!(roles, defecto);
-        assert_eq!(
-            leer_investigadores(Some(guardado), &investigan, &conocidos, &roles),
-            ["chatgpt", "gemini"]
+            leer_investigadores(Some(&guardado), &CONOCIDOS, &CONOCIDOS, &leidos),
+            investigan
         );
     }
 
@@ -1130,13 +1073,11 @@ mod pruebas {
         let solo = ["muse"];
         let en_roles = RolesElegidos::new("muse", "qwen", "deepseek", "glm");
         let investigadores = ["chatgpt", "gemini"];
-        let contenido = guardar_con(
+        let contenido = guardar(
             &CONOCIDOS,
             &investigadores,
             &en_roles,
             "2026-11-27T12:00:00.000Z",
-            &[],
-            &[],
         )
         .unwrap_or_default();
         assert_eq!(
