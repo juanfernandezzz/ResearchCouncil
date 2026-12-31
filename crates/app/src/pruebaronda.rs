@@ -490,6 +490,11 @@ pub async fn correr(i: Rc<Interfaz>, salida: &Path) -> i32 {
         let r = limite_de_una_pagina(&mut a, &i).await;
         a.grupo("límite de caracteres de una página", r);
     }
+    marca("respaldo");
+    if listo_para(&mut a, &i, "respaldo").await {
+        let r = el_respaldo_no_lleva_las_sesiones(&mut a, &i).await;
+        a.grupo("respaldo", r);
+    }
     let (texto, mut codigo) = a.cerrar();
     if let Ok(_g) = MARCAS.lock() {
         TERMINO.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -556,7 +561,6 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     e2_provocado(a, i).await?;
     panel_oculto_no_toma_el_teclado(a, i).await?;
     la_cuenta_abierta_recibe_el_teclado(a, i).await?;
-    el_respaldo_no_lleva_las_sesiones(a, i).await?;
 
     ui.invoke_paso();
     hasta(5, || !resultado().is_empty()).await;
@@ -4158,7 +4162,8 @@ async fn panel_oculto_no_toma_el_teclado(a: &mut Anotador, i: &Interfaz) -> Resu
 
 /// AJU-011 (PART-080): el botón de Ajustes, con el teclado, deja el respaldo. Se llega con Tab porque está al final de
 /// Ajustes: lo que la lista desplazable deja fuera de la vista no está en la jerarquía del lector hasta tomar el foco.
-/// El perfil de esta prueba tiene su `navegador`, con el navegador abierto.
+/// Va al final, con las rondas de la prueba ya hechas: sin investigaciones no hay qué respaldar. El perfil tiene su
+/// `navegador`, con el navegador abierto.
 async fn el_respaldo_no_lleva_las_sesiones(a: &mut Anotador, i: &Interfaz) -> Result<(), String> {
     let w = lector::hwnd_de(i.ui.window()).ok_or("sin el HWND de la ventana")?;
     let destino = i.datos.with_extension("respaldo");
