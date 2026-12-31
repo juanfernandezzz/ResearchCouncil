@@ -1843,6 +1843,15 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         ),
     );
 
+    // ARR-014: otra app abierta con esta carpeta encuentra esta ventana; con otra carpeta, ninguna.
+    let mia = crate::instancia::ventana_de(&i.datos);
+    let ajena = crate::instancia::ventana_de(&std::env::temp_dir());
+    a.anotar(
+        mia.is_some() && mia == lector::hwnd_de(ui.window()) && ajena.is_none(),
+        "la ventana se encuentra por su carpeta de datos",
+        &format!("esta {mia:?}; con otra carpeta {ajena:?}"),
+    );
+
     // ESC-008: el aviso; pegar en los siete, de a uno y con el panel al frente.
     ui.invoke_paso();
     hasta(5, || ui.get_capa_abierta()).await;
