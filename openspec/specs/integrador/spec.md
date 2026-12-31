@@ -76,6 +76,13 @@ Propósito: armar para el integrador la tabla anonimizada de hallazgos de los in
 - Prueba: vector — crates/nucleo/src/informe.rs (las_citas_de_archivos_pasan_los_controles_del_integrador_y_del_redactor) ; crates/app/src/pruebaronda.rs («archivos de las respuestas en la integración»)
 - Plataforma: Windows (el arrastre usa WebView2)
 
+### INT-011 · Las fuentes que cita cada respuesta (PART-092)
+- Qué hace: tras la tabla de hallazgos, el archivo del integrador trae la lista «FUENTES QUE CITA CADA RESPUESTA», hecha por la app con los enlaces de la última respuesta de cada investigador: una línea por página con las P que la citan, primero las compartidas. Dos enlaces son la misma página si solo difieren en el esquema, «www.», las mayúsculas del host, la barra final, el fragmento o los «utm_*»; con otra query son páginas distintas y, si al limpiarlas se ven iguales, llevan un número. Los enlaces pasan por el mismo filtro que los de la revisión de pares, y los que delatan a un proveedor no van y se cuentan.
+- Condición y resultado observable: sin enlaces en ninguna respuesta no hay lista. Si con ella el archivo pasa del límite de la página del integrador, va sin ella y el resultado del pegado lo dice.
+- Fuente: mejora 6, aprobada por Juan el 2026-12-31. El texto nuevo del prompt lo aprueba Juan antes de fusionar.
+- Prueba: automática — crates/nucleo/src/revision_pares.rs (la_lista_de_fuentes_junta_la_misma_pagina_y_separa_las_distintas, la_lista_de_fuentes_no_delata_a_nadie) ; crates/nucleo/src/puerta.rs (el_archivo_del_integrador_trae_las_fuentes_de_cada_respuesta)
+- Plataforma: ambas
+
 ## Invariantes
 
 ### INV-INT-001 · El integrador nunca sabe qué investigador registró qué

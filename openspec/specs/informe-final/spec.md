@@ -125,6 +125,27 @@ Propósito: armar desde el registro un informe trazable en Markdown y PDF tamañ
 - Prueba: automática — nucleo.
 - Plataforma: ambas
 
+### INF-018 · Dónde no coinciden los verificadores (PART-090)
+- Qué hace: con más de un verificador, antes de sus secciones va una tabla con lo que dijo cada uno de cada hallazgo: confirma, contradice, no encontró fuente o no lo revisó. Primero lo que está en disputa, después aquello en que no dijeron lo mismo y al final lo demás. Arriba nombra los hallazgos con una fuente a favor y otra en contra, o dice que no hay ninguno. La arma la app y no dice quién tiene razón.
+- Condición y resultado observable: con un solo verificador no hay tabla. Un hallazgo que ninguno revisó no sale.
+- Fuente: mejora 7, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/nucleo/src/informe.rs (informe_compara_a_los_verificadores_hallazgo_por_hallazgo)
+- Plataforma: ambas
+
+### INF-019 · Con qué se armó el informe (PART-090)
+- Qué hace: «Condiciones de la ronda» dice la versión de la app y la del motor. La del motor sale de licencias.txt, que el CI compara con Cargo.lock.
+- Condición y resultado observable: «Armado con ResearchCouncil {v} y el motor ChatCOG v{v}», bajo la línea de la ronda.
+- Fuente: mejora 8, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/nucleo/src/puerta.rs (el_informe_dice_con_que_version_se_armo) ; crates/app/src/interfaz.rs (la_version_del_informe_nombra_la_app_y_el_motor)
+- Plataforma: ambas
+
+### INF-020 · La búsqueda web que declara la persona (PART-090)
+- Qué hace: la ventana de «Enviar a todos» trae una casilla opcional, sin marcar, en las etapas que piden buscar en la web: investigación, revisión de pares y verificación. Marcada, deja un hecho `condicion-herramientas` con la fuente «declarado» por cada panel en que se envió. El informe lo dice por etapa y aclara que la app no lo comprueba. No cambia qué se envía ni a quién.
+- Condición y resultado observable: sin marcarla no hay hecho ni línea en el informe.
+- Fuente: mejora 8, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/nucleo/src/puerta.rs (la_busqueda_declarada_al_enviar_sale_en_el_informe_como_declaracion) ; crates/app/src/pruebaronda.rs («la búsqueda web marcada al enviar queda en el registro, y la no marcada no»)
+- Plataforma: ambas
+
 ## Invariantes
 
 ### INV-INF-001 · Un informe nunca se sobrescribe

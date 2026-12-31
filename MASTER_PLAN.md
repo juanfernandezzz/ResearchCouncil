@@ -10,3 +10,7 @@ Una casilla por parte. Cada una se marca cuando su evidencia está en PLAN_EVIDE
 - [ ] PART-081 · Cada ronda guarda con qué consejo se abrió, y un consejo nuevo se aplica sin reabrir la app. Plan: plans/PART81_PLAN.ai.md
 - [ ] PART-082 · Si falla quien integra, verifica o redacta, la persona lo reemplaza y la ronda sigue. Plan: plans/PART82_PLAN.ai.md
 - [ ] PART-083 · El informe, los prompts y los avisos dicen cuántas respuestas hubo de verdad. Plan: plans/PART83_PLAN.ai.md
+- [ ] PART-090 · El informe dice en qué no coinciden los verificadores, con qué versión se armó y qué declaró la persona. Plan: plans/PART90_PLAN.ai.md
+- [ ] PART-091 · La app avisa un registro dañado y una captura a medio escribir, y no se abre dos veces sobre la misma carpeta. Plan: plans/PART91_PLAN.ai.md
+- [ ] PART-092 · El integrador sabe qué fuentes comparten las respuestas. Plan: plans/PART92_PLAN.ai.md
+- [ ] PART-093 · Las conversaciones nuevas se abren a la vez. Plan: plans/PART93_PLAN.ai.md

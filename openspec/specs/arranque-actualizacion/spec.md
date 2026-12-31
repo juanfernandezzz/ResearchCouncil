@@ -69,6 +69,13 @@ Propósito: abrir la app en la carpeta de datos correcta, guiar el primer arranq
 - Prueba: vector — crates/nucleo/src/actualizacion.rs (buscar_actualizaciones_dice_cada_estado); interfaz — crates/app/src/pruebainterfaz.rs (fase 3: la ventana de versión nueva); código — crates/app/src/actualizador.rs (solo_el_boton_instala)
 - Plataforma: windows
 
+### ARR-014 · Una sola app por carpeta de datos (PART-091)
+- Qué hace: si ya hay una app abierta con la misma carpeta de datos, la segunda trae al frente la ventana de la primera y se cierra. Si en 5 s la primera no muestra una ventana que responda, lo dice en un mensaje. Con otra carpeta (`-datos`) se abren las dos. Las pruebas internas no lo aplican.
+- Condición y resultado observable: si la app se cierra de golpe, Windows suelta la marca y la siguiente abre.
+- Fuente: mejora 4, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/app/src/instancia.rs (una_carpeta_la_tiene_una_sola_app_y_se_suelta_al_cerrar) ; crates/app/src/pruebaronda.rs («la ventana se encuentra por su carpeta de datos»). Manual en el PC: abrir la app dos veces.
+- Plataforma: windows
+
 ### ARR-009 · Instalar la actualización en Windows
 - Qué hace: al tocar «Actualizar», descarga el instalador al temporal con barra «Descargando la versión {v}… {p} %»; si la descarga queda incompleta o falla, «No se pudo descargar la actualización. Revisa tu conexión.» con «Reintentar»; si no, «Instalando… la app se reinicia sola.», corre el instalador con /SILENT y cierra la app; si el instalador no abre, «No se pudo abrir el instalador (error {n}).».
 - Condición y resultado observable: tras actualizar, la app vuelve a abrirse sola con la versión nueva.

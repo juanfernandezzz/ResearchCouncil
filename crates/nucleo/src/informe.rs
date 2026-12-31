@@ -572,7 +572,7 @@ fn secciones_verificacion(
     r
 }
 
-/// INF-018 (PART-084): qué dijo cada verificador de cada hallazgo de la tabla. Primero lo que está en disputa, después
+/// INF-018 (PART-090): qué dijo cada verificador de cada hallazgo de la tabla. Primero lo que está en disputa, después
 /// aquello en que no dijeron lo mismo y al final lo demás, cada grupo en el orden de la tabla.
 fn comparar_verificadores(
     verificaciones: &[VerificacionParaInforme],
@@ -1577,7 +1577,7 @@ pub(crate) mod pruebas {
         assert!(t[condiciones..].contains(linea), "{t}");
     }
 
-    // INF-018 (PART-084): lo que dijo cada verificador de cada hallazgo, lo que está en disputa primero.
+    // INF-018 (PART-090): lo que dijo cada verificador de cada hallazgo, lo que está en disputa primero.
     #[test]
     fn informe_compara_a_los_verificadores_hallazgo_por_hallazgo() {
         let mut e = de_entrada(&casos()[0].0);
