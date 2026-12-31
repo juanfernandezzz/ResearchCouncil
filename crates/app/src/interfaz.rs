@@ -106,6 +106,9 @@ pub struct Ronda {
     /// PART-053 (AC5): el aviso de los archivos de las respuestas que no pasaron a cada panel en su último pegado.
     aviso_adjuntos: RefCell<HashMap<String, String>>,
     pub(crate) falla_al_abrir: RefCell<HashMap<String, String>>,
+    /// ESC-021: los puestos cuya página se está abriendo. Navegar en ella antes corta esa primera carga y deja un falso
+    /// «no se pudo abrir».
+    pub(crate) abriendo: RefCell<HashSet<String>>,
     /// ESC-008: la ronda que ya vio el aviso de la revisión de pares y la vía que se eligió en él.
     aviso_revision_pares: RefCell<Option<String>>,
     revision_pares_por_texto: Cell<bool>,
@@ -613,6 +616,49 @@ pub fn texto_de_licencias() -> String {
         t.push('\n');
     }
     t
+}
+
+fn seguia_escribiendo(id: &str) -> String {
+    format!(
+        "La página de {} seguía escribiendo cuando se capturó. Cuando termine, vuelve a capturarla.",
+        provider_name(id)
+    )
+}
+
+/// PART-033 y CAP-020: lo que una lectura deja para avisar. Sin dato de si la página escribía no se avisa. Una lectura
+/// bajo el umbral no se guarda como respuesta: la que ya estaba guardada conserva su aviso.
+fn aviso_de_captura(r: &Ronda, id: &str, l: &chatcog::Reading) -> Option<puerta::AvisoCaptura> {
+    if l.problem.is_some() {
+        return None;
+    }
+    let corta = l.text.len_utf16() < puerta::UMBRAL_LECTURA_MINIMO;
+    let mut a_medias = r.a_medio_escribir.borrow_mut();
+    if !corta && l.generating == Some(true) {
+        a_medias.insert(id.into());
+    } else if !corta {
+        a_medias.remove(id);
+    }
+    let aviso = puerta::AvisoCaptura {
+        proveedor: id.into(),
+        mensajes: l.user_messages,
+        enlace: l.download_link,
+        escribiendo: a_medias.contains(id),
+    };
+    (!corta || aviso.hay_que_avisar()).then_some(aviso)
+}
+
+/// El error, o None si quedaron anotados.
+async fn anotar_avisos(
+    r: &Ronda,
+    etapa: &'static str,
+    avisos: Vec<puerta::AvisoCaptura>,
+) -> Option<String> {
+    r.nucleo
+        .pedir(move |p| p.registrar_avisos_captura(etapa, &avisos))
+        .await
+        .and_then(|x| x.map_err(|e| e.to_string()))
+        .err()
+        .map(|e| format!("No se pudo registrar el aviso de la captura: {e}"))
 }
 
 impl Interfaz {
@@ -1484,6 +1530,7 @@ impl Interfaz {
             falla_rol: RefCell::default(),
             aviso_adjuntos: RefCell::default(),
             falla_al_abrir: RefCell::default(),
+            abriendo: RefCell::default(),
             falla_envio: RefCell::default(),
             a_medio_escribir: RefCell::default(),
             aviso_revision_pares: RefCell::default(),
@@ -1883,7 +1930,10 @@ impl Interfaz {
                         r.falla_revision_pares.borrow_mut().clear();
                         r.falla_rol.borrow_mut().clear();
                         r.falla_envio.borrow_mut().clear();
-                        r.a_medio_escribir.borrow_mut().clear();
+                        // Capturar sin ronda abre una: lo que esa captura avisó es de la ronda nueva.
+                        if antes.is_some() {
+                            r.a_medio_escribir.borrow_mut().clear();
+                        }
                         if se_olvida_lo_pegado(antes.as_deref(), ronda_actual.as_deref()) {
                             for id in &ids {
                                 r.web.forget(id);
@@ -1926,8 +1976,23 @@ impl Interfaz {
                                 .as_ref()
                                 .is_some_and(|v| r.a_medio_escribir.borrow().contains(v)) =>
                         {
+                            // El menú que deja recapturar cambia cuando la etapa del puesto ya pasó.
+                            let desde = r.visible.borrow().as_ref().map_or("«Más…»", |v| {
+                                let roles = r.roles.borrow();
+                                if r.de_la_etapa(paso.etapa).contains(v) {
+                                    "«Más…»"
+                                } else if roles.integrador == *v {
+                                    "«Ronda… → Recapturar el informe del integrador»"
+                                } else if roles.verificadores().contains(&v.as_str()) {
+                                    "«Ronda… → Recapturar la verificación»"
+                                } else {
+                                    "«Más…»"
+                                }
+                            });
                             Situacion {
-                                problema: Some("Se capturó mientras la página seguía escribiendo: la respuesta guardada puede estar incompleta. Cuando termine, vuelve a capturar este panel desde «Más…».".into()),
+                                problema: Some(format!(
+                                    "Se capturó mientras la página seguía escribiendo: la respuesta guardada puede estar incompleta. Cuando termine, vuelve a capturar este panel desde {desde}."
+                                )),
                                 corto: Some("Capturado a medio escribir: vuelve a capturar."),
                                 accion: situacion.accion,
                             }
@@ -2587,19 +2652,7 @@ impl Interfaz {
         let mut avisos: Vec<puerta::AvisoCaptura> = Vec::new();
         for (id, l) in r.web.read(&ids).await {
             if l.problem.is_none() {
-                // CAP-020: sin dato (la spec no dice cómo saberlo, o la página no respondió) no se avisa.
-                let escribiendo = l.generating == Some(true);
-                if escribiendo {
-                    r.a_medio_escribir.borrow_mut().insert(id.clone());
-                } else {
-                    r.a_medio_escribir.borrow_mut().remove(&id);
-                }
-                avisos.push(puerta::AvisoCaptura {
-                    proveedor: id.clone(),
-                    mensajes: l.user_messages,
-                    enlace: l.download_link,
-                    escribiendo,
-                });
+                avisos.extend(aviso_de_captura(&r, &id, &l));
             }
             lecturas.push(del_motor::lectura(&id, l));
         }
@@ -2719,10 +2772,7 @@ impl Interfaz {
                 let id = &v.proveedor;
                 let mut dichos: Vec<String> = Vec::new();
                 if v.escribiendo {
-                    dichos.push(format!(
-                        "La página de {} seguía escribiendo cuando se capturó. Cuando termine, vuelve a capturarla.",
-                        provider_name(id)
-                    ));
+                    dichos.push(seguia_escribiendo(id));
                 }
                 if let Some(n) = v.mensajes.filter(|n| *n > 1) {
                     dichos.push(format!(
@@ -2743,15 +2793,13 @@ impl Interfaz {
                     }
                 }
             }
-            let etapa = r.etapa.get();
-            let anotado = r
-                .nucleo
-                .pedir(move |p| p.registrar_avisos_captura(etapa, &avisos))
-                .await
-                .and_then(|x| x.map_err(|e| e.to_string()));
-            if let Err(e) = anotado {
-                avisos_dichos.push(format!("No se pudo registrar el aviso de la captura: {e}"));
-            }
+            // La etapa en que se guardó la respuesta, no la que se veía: recapturar a un investigador antes de armar la
+            // revisión de pares es de la investigación, y capturar sin ronda abre una.
+            let etapa = match &registro {
+                Ok((e, _)) if !de_la_investigacion => *e,
+                _ => "investigacion",
+            };
+            avisos_dichos.extend(anotar_avisos(&r, etapa, avisos).await);
         }
         match registro {
             Err(e) => self.resultado(&e, true),
@@ -3646,7 +3694,10 @@ impl Interfaz {
 
     /// Abre la página del rol si todavía no está (los roles no tienen página hasta que se los necesita) y lo
     /// pone en el recorrido. true si la página está abierta.
-    async fn mostrar_rol(&self, r: &Rc<Ronda>, id: &str, seleccionar: bool) -> bool {
+    pub(crate) async fn mostrar_rol(&self, r: &Rc<Ronda>, id: &str, seleccionar: bool) -> bool {
+        while r.abriendo.borrow().contains(id) {
+            let _ = chatcog::sleep(Duration::from_millis(50)).await;
+        }
         if r.web.panel(id).is_none() {
             match self.crear_panel_de(r, id).await {
                 Ok(()) => {
@@ -3689,9 +3740,16 @@ impl Interfaz {
         let nav = self.navegador()?;
         self.paginas_de_rol_creadas
             .set(self.paginas_de_rol_creadas.get() + 1);
-        let carga = self.abrir_uno(r, &nav, id, self.area_ronda()).await?;
-        self.ui.invoke_area_cambio();
-        carga.await.en_texto()
+        r.abriendo.borrow_mut().insert(id.into());
+        let res = match self.abrir_uno(r, &nav, id, self.area_ronda()).await {
+            Ok(carga) => {
+                self.ui.invoke_area_cambio();
+                carga.await.en_texto()
+            }
+            Err(e) => Err(e),
+        };
+        r.abriendo.borrow_mut().remove(id);
+        res
     }
 
     fn mostrar_roles(&self, r: &Rc<Ronda>, al_frente: bool) {
@@ -3978,21 +4036,34 @@ impl Interfaz {
         };
         self.resultado(&format!("Recapturando el {rol}…"), false);
         self.refrescar();
+        let etapa = ronda::etapa_del_puesto(rol);
         let mut resultados = Vec::new();
         for id in &ids {
             self.mostrar_rol(r, id, true).await;
             let Some((_, l)) = r.web.read(std::slice::from_ref(id)).await.pop() else {
                 continue;
             };
+            let leida = l.clone();
             let lectura = del_motor::lectura(id, l);
-            resultados.push(
-                r.nucleo
-                    .pedir(move |p| p.recapturar(rol, &lectura))
-                    .await
-                    .and_then(|x| x.map_err(|e| e.to_string()))
-                    .unwrap_or_else(|e| (false, e)),
-            );
+            let res = r
+                .nucleo
+                .pedir(move |p| p.recapturar(rol, &lectura))
+                .await
+                .and_then(|x| x.map_err(|e| e.to_string()))
+                .unwrap_or_else(|e| (false, e));
+            // CAP-020: si no se recapturó, sigue valiendo la respuesta anterior con su aviso.
+            let guardada = res.0;
+            resultados.push(res);
+            if guardada && let Some(aviso) = aviso_de_captura(r, id, &leida) {
+                if aviso.escribiendo {
+                    resultados.push((false, seguia_escribiendo(id)));
+                }
+                if let Some(e) = anotar_avisos(r, etapa, vec![aviso]).await {
+                    resultados.push((false, e));
+                }
+            }
         }
+        self.refrescar();
         let t: Vec<&str> = resultados.iter().map(|(_, m)| m.as_str()).collect();
         self.resultado(&t.join(" "), resultados.iter().any(|(ok, _)| !ok));
     }

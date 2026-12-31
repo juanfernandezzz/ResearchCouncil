@@ -140,10 +140,10 @@ Propósito: leer de cada página la respuesta que la persona decidió capturar, 
 - Plataforma: ambas
 
 ### CAP-020 · Capturar mientras la página escribe se avisa (PART-091)
-- Qué hace: si al leer un panel la página seguía escribiendo, la captura se guarda igual y lo dicen el resultado, la cabecera del panel, el hecho `aviso-captura` (campo `escribiendo`, solo cuando es cierto) y el informe. Una recaptura con la página terminada lo quita. Si la página no deja saberlo, no se avisa.
+- Qué hace: si al leer un panel la página seguía escribiendo, la captura se guarda igual y lo dicen el resultado, la cabecera del panel, el hecho `aviso-captura` (campo `escribiendo`, solo cuando es cierto) y el informe. Una recaptura con la página terminada lo quita, también desde el menú «Ronda…» y también la de un investigador antes de armar la revisión de pares. Una lectura que no se guarda no lo cambia. Si la página no deja saberlo, no se avisa.
 - Condición y resultado observable: «La página de {proveedor} seguía escribiendo cuando se capturó. Cuando termine, vuelve a capturarla.»
 - Fuente: mejora 3, aprobada por Juan el 2026-12-31.
-- Prueba: automática — crates/nucleo/src/puerta.rs (una_captura_a_medio_escribir_se_avisa_hasta_la_recaptura_limpia) ; crates/app/src/pruebaronda.rs («capturar a medio escribir se avisa hasta recapturar»)
+- Prueba: automática — crates/nucleo/src/puerta.rs (una_captura_a_medio_escribir_se_avisa_hasta_la_recaptura_limpia) ; crates/app/src/pruebaronda.rs («capturar a medio escribir se avisa hasta recapturar», «el aviso de una recaptura es de la etapa de su respuesta», «recapturar el integrador a medio escribir se avisa hasta recapturar»)
 - Plataforma: ambas
 
 ## Invariantes

@@ -1002,7 +1002,7 @@ pub struct AvisoCaptura {
 }
 
 impl AvisoCaptura {
-    fn hay_que_avisar(&self) -> bool {
+    pub fn hay_que_avisar(&self) -> bool {
         self.mensajes.is_some_and(|n| n > 1) || self.enlace || self.escribiendo
     }
 }

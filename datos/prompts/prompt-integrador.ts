@@ -58,7 +58,7 @@ Las lineas de categoria LIMITACION no describen las respuestas: registran algo q
 
 El estado dice lo que el investigador comprobo en la web: VERIFICADO (una fuente que abrio lo sostiene), REFUTADO (una fuente que abrio lo contradice), NO_VERIFICABLE (no encontro una fuente o no abrio) o NO_REVISADO (no lo comprobo). Un hallazgo REFUTADO no es un hecho en el que puedas apoyarte, y uno NO_VERIFICABLE o NO_REVISADO no esta comprobado.
 
-Despues de la tabla puede venir una lista con el titulo FUENTES QUE CITA CADA RESPUESTA. No la escribio ningun investigador: la armo el programa con los enlaces que trae cada respuesta. Cada linea dice que respuestas citan un enlace, y el enlace. Dos enlaces iguales con distinto numero entre parentesis son paginas distintas. La lista no dice que la fuente sostenga lo que la respuesta afirma.
+Despues de la tabla puede venir una lista con el titulo FUENTES QUE CITA CADA RESPUESTA. No la escribio ningun investigador: la armo el programa con los enlaces que trae cada respuesta. Cada linea dice que respuestas citan un enlace, y el enlace. Dos enlaces iguales con distinto numero entre parentesis pueden ser paginas distintas. La lista no dice que la fuente sostenga lo que la respuesta afirma.
 
 QUE TIENES QUE HACER
 
@@ -95,7 +95,7 @@ Primero, lo que es firme: lo que la mayoria de las respuestas afirma y que ningu
 Segundo, las contradicciones que mas importan: de todas las divergencias, elige las que tendrian consecuencias practicas mas serias si se toma la version equivocada, y di por que. No mas de cinco.
 Tercero, lo que nadie resolvio y sigue abierto: las ausencias que dejan a quien pregunto sin una respuesta que necesita.
 Cuarto, que hacer con esto: que conviene verificar primero y en que tipo de fuente, segun lo que la tabla muestra.
-Tambien en esta seccion cada parrafo tiene que referenciar los hallazgos en que se apoya, con su identificador entre corchetes. No agregues nada que no este en la tabla.
+Tambien en esta seccion cada parrafo tiene que referenciar los hallazgos en que se apoya, con su identificador entre corchetes. No agregues nada que no este en la tabla ni en la lista de fuentes.
 
 COMO SE ESCRIBE
 

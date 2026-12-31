@@ -1364,6 +1364,32 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "recapturar antes de la revisión de pares busca los archivos",
         &format!("de la respuesta nueva {suyos:?}; avisos {avisos_antes} → {avisos}"),
     );
+    // CAP-020: con la investigación ya cerrada, el aviso sigue siendo de ella, y la recaptura limpia lo quita del informe.
+    let ultimo_aviso = |h: &[Hecho]| {
+        de_tipo(h, "aviso-captura").last().map(|x| {
+            (
+                texto_de(x, "etapa"),
+                x.valor("escribiendo") == &Value::Bool(true),
+            )
+        })
+    };
+    en(i, "claude", "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()").await?;
+    i.capturar(vec!["claude".into()]).await;
+    let a_medias = ultimo_aviso(&hechos(i).await);
+    en(
+        i,
+        "claude",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    i.capturar(vec!["claude".into()]).await;
+    let limpia = ultimo_aviso(&hechos(i).await);
+    let suya = Some("investigacion".to_string());
+    a.anotar(
+        a_medias == Some((suya.clone(), true)) && limpia == Some((suya, false)),
+        "el aviso de una recaptura es de la etapa de su respuesta",
+        &format!("a medias {a_medias:?}; limpia {limpia:?}"),
+    );
     revision_pares(a, i, salida).await?;
 
     // PRU-016. Un diálogo cancelado no deja su acción: un «Aceptar» después no abandona nada.
@@ -2499,6 +2525,26 @@ async fn roles(
             estado_en_la_lista(i, "deepseek")
         ),
     );
+    // ESC-021: quien necesita la página de un puesto que todavía se abre la espera, sin crear otra ni cortar su carga.
+    {
+        let r = i.ronda.borrow().clone().ok_or("sin ronda")?;
+        r.web.close("deepseek");
+        let antes = i.paginas_de_rol_creadas.get();
+        let (x, de_fondo) = (i.clone(), r.clone());
+        slint::spawn_local(async move {
+            x.mostrar_rol(&de_fondo, "deepseek", false).await;
+        })
+        .map_err(|e| e.to_string())?;
+        hasta(30, || r.abriendo.borrow().contains("deepseek")).await;
+        let abierta = i.mostrar_rol(&r, "deepseek", false).await;
+        let creadas = i.paginas_de_rol_creadas.get() - antes;
+        let falla = r.falla_al_abrir.borrow().get("deepseek").cloned();
+        a.anotar(
+            abierta && creadas == 1 && falla.is_none() && r.abriendo.borrow().is_empty(),
+            "la página de un puesto que se está abriendo se espera",
+            &format!("abierta {abierta}; creadas {creadas}; falla {falla:?}"),
+        );
+    }
     ui.invoke_paso();
     hasta(90, pegado).await;
     let prompt_integrador = armado(i, "integracion").await;
@@ -2613,6 +2659,43 @@ async fn roles(
             && resultado().starts_with("DeepSeek: integrador recapturado"),
         "recapturar el integrador",
         &format!("«{}»; {} informes", resultado(), informes.len()),
+    );
+    // CAP-020: recapturar desde «Ronda…» también avisa, dice desde dónde repetir y quita el aviso.
+    let en_cabecera = || {
+        ui.get_cabecera_problema()
+            .contains("«Ronda… → Recapturar el informe del integrador»")
+    };
+    en(i, "deepseek", "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()").await?;
+    renglon(i, "ronda", "Recapturar el informe del integrador", true);
+    let dicho = hasta(60, || {
+        resultado().contains("La página de DeepSeek seguía escribiendo") && !ui.get_ocupado()
+    })
+    .await;
+    let avisa = hasta(10, en_cabecera).await;
+    en(
+        i,
+        "deepseek",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    renglon(i, "ronda", "Recapturar el informe del integrador", true);
+    let limpia = hasta(60, || {
+        resultado().starts_with("DeepSeek: integrador recapturado")
+            && !resultado().contains("seguía escribiendo")
+            && !ui.get_ocupado()
+    })
+    .await;
+    let se_quita = hasta(10, || !en_cabecera()).await;
+    let h = hechos(i).await;
+    let ultimo = de_la_ronda(&h, "aviso-captura", ronda).into_iter().last();
+    let anotado = ultimo.is_some_and(|x| {
+        texto_de(x, "etapa").as_deref() == Some("integracion")
+            && x.valor("escribiendo") != &Value::Bool(true)
+    });
+    a.anotar(
+        dicho && avisa && limpia && se_quita && anotado,
+        "recapturar el integrador a medio escribir se avisa hasta recapturar",
+        &format!("resultado {dicho}; cabecera {avisa}; después «{}», cabecera limpia {se_quita}, hecho {anotado}", resultado()),
     );
 
     // VER-002 (D62, PART-056): el mismo prompt, que cita lo que rescata el último informe, en los tres verificadores.

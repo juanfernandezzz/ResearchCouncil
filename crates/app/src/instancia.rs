@@ -17,7 +17,7 @@ use windows::core::{BOOL, HSTRING, w};
 /// Cuánto se espera a que la otra muestre su ventana o termine de cerrarse.
 const ESPERA: Duration = Duration::from_secs(5);
 
-const NO_RESPONDE: &str = "ResearchCouncil ya está abierta con esta carpeta de datos, pero su ventana no responde.\n\nEspera un momento y vuelve a intentarlo. Si sigue igual, ciérrala desde el Administrador de tareas; lo que ya está en el registro no se pierde.";
+const NO_RESPONDE: &str = "ResearchCouncil ya está abierta con esta carpeta de datos, pero su ventana todavía no aparece o no responde.\n\nPuede estar terminando de abrirse: espera un momento y vuelve a intentarlo. Si pasa un minuto y sigue igual, ciérrala desde el Administrador de tareas; lo que ya está en el registro no se pierde.";
 
 /// Mientras vive, esta carpeta de datos está tomada.
 pub struct Unica(HANDLE);

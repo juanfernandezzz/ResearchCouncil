@@ -257,7 +257,7 @@ mod pruebas {
             ),
             (
                 PROMPT_INTEGRADOR,
-                "46b2c49b7cdd9e3044e242c237665dce492fdbe39bbd37b7df57440f1ccbbc90",
+                "e84012654dea0b74ec122f30a26e0e6139a04642fcd642f56e6b94233a63dcaf",
             ),
             (
                 PROMPT_VERIFICADOR,

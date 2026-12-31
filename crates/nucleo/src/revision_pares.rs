@@ -760,7 +760,13 @@ pub fn lista_de_fuentes(citas: &[(String, Vec<Text>)], d: &Delatores) -> Option<
 /// La línea con que empieza la lista de fuentes; el prompt del integrador la nombra.
 pub const ENCABEZADO_FUENTES: &str = "FUENTES QUE CITA CADA RESPUESTA";
 
-/// Cuándo dos enlaces son la misma página: sin esquema, «www.», fragmento, barra final ni «utm_*», y con el host en
+/// Lo que agregan los buscadores y las redes para seguir un clic. No cambia la página. «ref» no está: en algunos sitios sí.
+const DE_RASTREO: [&str; 11] = [
+    "gclid", "gclsrc", "gbraid", "wbraid", "dclid", "srsltid", "fbclid", "msclkid", "yclid",
+    "mc_cid", "mc_eid",
+];
+
+/// Cuándo dos enlaces son la misma página: sin esquema, «www.», fragmento, barra final ni rastreo, y con el host en
 /// minúsculas. El resto de la query cuenta: en muchos sitios es lo único que distingue una página de otra.
 fn clave_de_fuente(url: &str) -> String {
     let sin_fragmento = url.split('#').next().unwrap_or_default();
@@ -772,7 +778,10 @@ fn clave_de_fuente(url: &str) -> String {
     let host = host.to_lowercase();
     let query: Vec<&str> = query
         .split('&')
-        .filter(|x| !x.is_empty() && !x.to_lowercase().starts_with("utm_"))
+        .filter(|x| {
+            let clave = x.split('=').next().unwrap_or_default().to_lowercase();
+            !clave.is_empty() && !clave.starts_with("utm_") && !DE_RASTREO.contains(&clave.as_str())
+        })
         .collect();
     format!(
         "{}/{}?{}",
@@ -2261,7 +2270,10 @@ mod pruebas {
                 ),
                 c(
                     "P2",
-                    &["https://youtube.com/watch?v=AAA", "http://ejemplo.org/a#p2"],
+                    &[
+                        "https://youtube.com/watch?v=AAA",
+                        "http://ejemplo.org/a?srsltid=Af1&gclid=x#p2",
+                    ],
                 ),
                 c("P3", &[]),
                 c("P4", &["https://youtube.com/watch?v=BBB"]),
