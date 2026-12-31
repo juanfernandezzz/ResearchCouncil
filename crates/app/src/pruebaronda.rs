@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use chatcog::json::{self, Value};
 use chatcog::{NotSent, SendOutcome};
+use nucleo::inicio::Reparto;
 use nucleo::puerta;
 use nucleo::registro::{self, Hecho};
 use slint::{ComponentHandle, Model};
@@ -39,7 +40,7 @@ fn marca(texto: impl Into<String>) {
 
 const LA_PREGUNTA: &str =
     "Primera línea de la pregunta\nSegunda línea, con ñ y acentos: áéíóú\n\nCuarta, tras una vacía";
-// D62 y PART-055: qwen verifica; Muse y Consensus investigan (clase investigador).
+// D62 y PART-055: qwen verifica; Muse y Consensus investigan.
 const POOL: [&str; 7] = [
     "chatgpt",
     "gemini",
@@ -511,24 +512,22 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     let paso = || ui.get_paso_texto().to_string();
     let resultado = || ui.get_resultado().to_string();
 
-    // El primer arranque, con los investigadores de POOL. Los roles se fijan como los de esta prueba (deepseek integra y
-    // redacta; glm y qwen verifican): el defecto de la app pasó a glm (D38.1) y esta prueba no depende del defecto.
-    let idx = |id: &str| {
-        i.ids_op
-            .iter()
-            .position(|c| c == id)
-            .map_or(-1, |p| p as i32)
-    };
-    i.poner_investigadores(&POOL);
-    ui.set_idx_integrador(idx("deepseek"));
-    ui.set_idx_verificador1(idx("glm"));
-    ui.set_idx_verificador2(idx("qwen"));
-    // PART-056 (AC1): esta ronda va con tres verificadores.
-    ui.set_idx_verificador3(idx("perplexity") + 1);
-    ui.set_idx_redactor(idx("deepseek"));
-    ui.invoke_guardar();
+    // Al terminar el primer arranque queda la pantalla de inicio, sin ninguna página abierta (RON-023).
     ui.invoke_empezar();
-    let abiertos = hasta(60, || POOL.iter().all(|id| i.panel_de(id).is_some())).await;
+    let en_inicio = hasta(30, || ui.get_seccion() == "inicio" && !ui.get_ocupado()).await;
+    let abiertas = i.ronda.borrow().as_ref().map(|r| r.paneles().len());
+    a.anotar(
+        en_inicio && abiertas == Some(0) && ui.get_distribucion() == nucleo::inicio::RECOMENDADA,
+        "el primer arranque termina en la pantalla de inicio, con «Recomendada» y sin abrir páginas",
+        &format!(
+            "sección «{}»; páginas {abiertas:?}; distribución «{}»",
+            ui.get_seccion(),
+            ui.get_distribucion()
+        ),
+    );
+    // Los puestos de esta prueba (deepseek integra y redacta; glm, qwen y perplexity verifican): el defecto de la app
+    // pasó a glm (D38.1) y esta prueba no depende del defecto. PART-056 (AC1): va con tres verificadores.
+    let abiertos = empezar_con(i, &POOL, &TRES_VERIFICADORES).await;
     let investigadores = i
         .ronda
         .borrow()
@@ -1373,11 +1372,14 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         &format!("la ronda sigue abierta: {sigue}"),
     );
 
-    // Abandonar la ronda (D13): vuelve a Pregunta y lo anota en una línea (REG-018).
+    // Abandonar la ronda (D13): vuelve a la pantalla de inicio y lo anota en una línea (REG-018).
     let lineas_antes = lineas_del_registro(i).await;
     i.dialogo_abandonar();
     ui.invoke_dialogo_aceptar();
-    hasta(10, || paso() == "Pegar la pregunta en los paneles").await;
+    let vuelve = hasta(10, || {
+        ui.get_seccion() == "inicio" && ui.get_mensaje_inicio() == nucleo::ronda::ABANDONADA
+    })
+    .await;
     let lineas_despues = lineas_del_registro(i).await;
     let h = hechos(i).await;
     let cierre = h.last().filter(|x| {
@@ -1387,13 +1389,30 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     });
     a.anotar(
         ronda_actual(i).await.is_none()
-            && paso() == "Pegar la pregunta en los paneles"
+            && vuelve
             && cierre.is_some()
             && lineas_despues == lineas_antes + 1,
         "abandonar la ronda",
         &format!(
-            "\"{}\"; líneas del registro {lineas_antes} → {lineas_despues}",
-            paso()
+            "sección «{}», «{}»; líneas del registro {lineas_antes} → {lineas_despues}",
+            ui.get_seccion(),
+            ui.get_mensaje_inicio()
+        ),
+    );
+    // Con los mismos puestos, la ronda siguiente sigue en las mismas páginas.
+    let paginas = || -> Vec<_> { POOL.iter().filter_map(|id| i.panel_de(id)).collect() };
+    let habia = paginas();
+    let abiertos = empezar_con(i, &POOL, &TRES_VERIFICADORES).await;
+    let hay = paginas();
+    a.anotar(
+        abiertos
+            && hay.len() == POOL.len()
+            && hay.iter().zip(&habia).all(|(x, y)| Rc::ptr_eq(x, y)),
+        "empezar otra ronda con los mismos puestos no vuelve a abrir las páginas",
+        &format!(
+            "en la Ronda {abiertos}; páginas {} y {}",
+            habia.len(),
+            hay.len()
         ),
     );
 
@@ -3106,41 +3125,62 @@ async fn roles(
     Ok(())
 }
 
-/// Guarda en Ajustes esos investigadores, con dos verificadores, y vuelve a la Ronda.
-async fn guardar_consejo(i: &Rc<Interfaz>, ids: &[&str]) {
-    let ui = &i.ui;
-    let idx = |id: &str| {
-        i.ids_op
-            .iter()
-            .position(|c| c == id)
-            .map_or(-1, |p| p as i32)
-    };
-    i.poner_investigadores(ids);
-    ui.set_idx_integrador(idx("deepseek"));
-    ui.set_idx_verificador1(idx("glm"));
-    ui.set_idx_verificador2(idx("qwen"));
-    ui.set_idx_verificador3(0);
-    ui.set_idx_redactor(idx("deepseek"));
-    ui.invoke_ir("ajustes".into());
-    ui.invoke_guardar();
-    ui.invoke_ir("ronda".into());
-    esperar(500).await;
-    hasta(30, || !ui.get_ocupado()).await;
+const TRES_VERIFICADORES: [&str; 3] = ["glm", "qwen", "perplexity"];
+
+/// Los puestos de esta prueba: integra y redacta DeepSeek.
+fn reparto_de(investigan: &[&str], verifican: &[&str]) -> Reparto {
+    let lista = |v: &[&str]| v.iter().map(|id| id.to_string()).collect();
+    Reparto {
+        investigan: lista(investigan),
+        integra: "deepseek".into(),
+        verifican: lista(verifican),
+        redacta: "deepseek".into(),
+    }
 }
 
-/// Una ronda nueva con ese consejo, sin reabrir la app (RON-021); dice si abrió sus paneles.
-async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+/// El camino de la persona desde la pantalla de inicio (RON-023): los puestos, «Empezar con Investigación completa» y
+/// «Sí, empezar». Dice si quedó en la Ronda, con las páginas de los investigadores.
+async fn empezar_con(i: &Rc<Interfaz>, investigan: &[&str], verifican: &[&str]) -> bool {
     let ui = &i.ui;
-    guardar_consejo(i, ids).await;
-    if ronda_actual(i).await.is_some() {
-        i.dialogo_abandonar();
-        ui.invoke_dialogo_aceptar();
+    if !hasta(30, || ui.get_seccion() == "inicio" && !ui.get_ocupado()).await {
+        return false;
     }
+    i.poner_reparto(reparto_de(investigan, verifican), "");
+    ui.invoke_pedir_empezar();
+    if !hasta(5, || {
+        ui.get_capa_abierta() && ui.get_dialogo_titulo() == nucleo::inicio::CONFIRMAR_TITULO
+    })
+    .await
+    {
+        return false;
+    }
+    ui.invoke_dialogo_aceptar();
     hasta(60, || {
-        ids.iter().all(|id| i.panel_de(id).is_some())
+        ui.get_seccion() == "ronda"
+            && !ui.get_ocupado()
+            && investigan.iter().all(|id| i.panel_de(id).is_some())
             && ui.get_paso_texto() == "Pegar la pregunta en los paneles"
     })
     .await
+}
+
+/// Una ronda nueva con esos investigadores y dos verificadores, sin reabrir la app: la de antes se deja desde el menú
+/// si terminó o no empezó, y si no, se abandona (RON-021).
+async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+    let ui = &i.ui;
+    ui.invoke_ir("ronda".into());
+    hasta(30, || !ui.get_ocupado()).await;
+    if ui.get_seccion() == "ronda" {
+        use nucleo::inicio::{EMPEZAR_OTRA, VOLVER_A_LOS_PUESTOS};
+        let del_menu = [EMPEZAR_OTRA, VOLVER_A_LOS_PUESTOS]
+            .iter()
+            .any(|t| renglon(i, "ronda", t, true) == Some(true));
+        if !del_menu {
+            i.dialogo_abandonar();
+            ui.invoke_dialogo_aceptar();
+        }
+    }
+    empezar_con(i, ids, &TRES_VERIFICADORES[..2]).await
 }
 
 /// Responde en ese panel y lo captura con su propio botón.
@@ -3241,28 +3281,50 @@ async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Resul
     let resultado = || ui.get_resultado().to_string();
     let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
     let tres = ["chatgpt", "gemini", "claude"];
-    // RON-021: con una ronda abierta, guardar otro consejo no la cambia; al abandonarla se aplica, con el mismo núcleo y
-    // sin reabrir la app.
     let vigente = || {
         let r = i.ronda.borrow().clone();
         r.map(|r| (Rc::as_ptr(&r.nucleo), r.investigadores.clone()))
     };
     let cuatro = ["chatgpt", "gemini", "claude", "grok"];
-    let abierta = ronda_actual(i).await.is_some();
+    // RON-023: con el informe armado, «Empezar otra ronda» lleva a la pantalla de inicio y «Ver la última ronda» vuelve.
+    // Elegir otros puestos no cambia la ronda terminada: se aplican al confirmar, con el mismo núcleo.
+    let terminada = ronda_actual(i).await;
     let antes = vigente();
-    guardar_consejo(i, &cuatro).await;
-    let con_ronda = vigente();
-    let abiertos = empezar_sin_tercero(i, &cuatro).await;
+    ui.invoke_ir("ronda".into());
+    let otra = renglon(i, "ronda", nucleo::inicio::EMPEZAR_OTRA, true);
+    let al_inicio = hasta(10, || ui.get_seccion() == "inicio").await && ui.get_hay_ultima();
+    ui.invoke_ver_ultima();
+    let a_la_ultima = hasta(10, || ui.get_seccion() == "ronda" && !ui.get_ocupado()).await;
+    let paso_ultima = paso();
+    renglon(i, "ronda", nucleo::inicio::EMPEZAR_OTRA, true);
+    hasta(10, || ui.get_seccion() == "inicio" && !ui.get_ocupado()).await;
+    i.poner_reparto(reparto_de(&cuatro, &TRES_VERIFICADORES[..2]), "");
+    esperar(300).await;
+    let sin_confirmar = vigente();
+    let sigue = ronda_actual(i).await == terminada;
+    let abiertos = empezar_con(i, &cuatro, &TRES_VERIFICADORES[..2]).await;
     let despues = vigente();
     a.anotar(
-        abierta
-            && antes.is_some()
-            && con_ronda == antes
-            && despues == antes.as_ref().map(|(n, _)| (*n, cuatro.map(String::from).to_vec()))
-            && ui.get_titulo_investigadores() == "Investigación (4)",
-        "el consejo guardado se aplica al abandonar la ronda, sin reabrir la app",
+        terminada.is_some()
+            && otra == Some(true)
+            && al_inicio
+            && a_la_ultima
+            && paso_ultima == "Abrir carpeta",
+        "con el informe armado, se va a la pantalla de inicio y se vuelve a ver la última ronda",
         &format!(
-            "ronda abierta {abierta}; antes {antes:?}; guardado con la ronda abierta {con_ronda:?}; después {despues:?}"
+            "terminada {terminada:?}; «Empezar otra ronda» {otra:?}; inicio {al_inicio}; de vuelta {a_la_ultima}, «{paso_ultima}»"
+        ),
+    );
+    a.anotar(
+        antes.is_some()
+            && sin_confirmar == antes
+            && sigue
+            && despues == antes.as_ref().map(|(n, _)| (*n, cuatro.map(String::from).to_vec()))
+            && ronda_actual(i).await.is_none()
+            && ui.get_titulo_investigadores() == "Investigación (4)",
+        "los puestos nuevos se aplican al confirmar, sin reabrir la app",
+        &format!(
+            "antes {antes:?}; sin confirmar {sin_confirmar:?}, la misma ronda {sigue}; después {despues:?}"
         ),
     );
     let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
@@ -3273,6 +3335,13 @@ async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Resul
     );
 
     let partes = investigar_y_enviar_la_revision(i, LA_PREGUNTA, &tres, Some("grok")).await?;
+    // RON-023: los puestos quedan fijos: con la ronda en curso no se vuelve a la pantalla de inicio sin abandonarla.
+    let otra = motivo_en_ronda(i, nucleo::inicio::EMPEZAR_OTRA);
+    a.anotar(
+        otra.as_deref() == Some(nucleo::inicio::RONDA_SIN_TERMINAR),
+        "con la ronda en curso no se puede empezar otra",
+        &format!("{otra:?}"),
+    );
     a.anotar(
         partes
             && resultado().starts_with("Enviado")
@@ -4976,11 +5045,11 @@ async fn teclado_y_lector(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Stri
         &format!("{vuelve:?}"),
     );
 
-    // WCAG 2.5.8: los controles a la vista, en las cuatro secciones, por su marco en UIA.
+    // WCAG 2.5.8: los controles a la vista, en las cinco secciones, por su marco en UIA.
     let escala = ui.window().scale_factor();
     let minimo = (48.0 * escala).floor() as i32 - 1;
     let (mut contados, mut chicos) = (0, Vec::new());
-    for s in ["ronda", "historial", "ajustes", "ayuda"] {
+    for s in ["ronda", "inicio", "historial", "ajustes", "ayuda"] {
         ui.invoke_ir(s.into());
         esperar(700).await;
         for v in vistos(w).await? {
@@ -5001,7 +5070,7 @@ async fn teclado_y_lector(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Stri
     }
     a.anotar(
         contados > 0 && chicos.is_empty(),
-        "objetivos de 48 dp en las cuatro secciones",
+        "objetivos de 48 dp en las cinco secciones",
         &format!(
             "{contados} controles; escala {escala}; menores que {minimo} px: [{}]",
             chicos.join("; ")

@@ -16,7 +16,9 @@ slint::slint! {
         height: 600px;
     }
 
-    export struct Plaza { indice: int }
+    // RON-023: un proveedor en la pantalla de inicio y el lugar donde está. «skills»: "si", "no" o "" sin comprobar.
+    export struct Puesto { id: string, nombre: string, skills: string, marca: string }
+    export struct GrupoInicio { clave: string, titulo: string, hace: string, ayuda: string, gente: [Puesto] }
     export struct Cuenta { id: string, nombre: string, estado: string }
     export struct Fila { id: string, nombre: string, estado: string, icono: string, rol: bool, visible: bool, actual: bool }
     export struct Anterior { id: string, pregunta: string, detalle: string, carpeta: string }
@@ -38,6 +40,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
     global Tono {
         out property <color> problema: Palette.color-scheme == ColorScheme.dark ? #FF99A4 : #C42B1C;
         out property <brush> trazo: Palette.foreground.transparentize(50%);
+        // RON-026: azul con skills, gris sin ellas; 6:1 o más contra el fondo en los dos temas.
+        out property <color> con-skills: Palette.color-scheme == ColorScheme.dark ? #8AB4F8 : #0B57D0;
+        out property <color> sin-skills: Palette.color-scheme == ColorScheme.dark ? #C7C7C7 : #5A5A5A;
     }
 
     // PART-044 (C4): el énfasis de la app. El texto encima da 16,7:1 (WCAG 1.4.3).
@@ -398,6 +403,157 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         Anillo { foco: fs.has-focus; }
     }
 
+    // RON-026: color, ícono y texto juntos: ninguno de los tres dice algo solo.
+    component MarcaSkills inherits HorizontalLayout {
+        in property <string> skills;
+        in property <string> marca;
+        property <color> tinta: root.skills == "si" ? Tono.con-skills : Tono.sin-skills;
+        spacing: 6px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                border-width: 2px;
+                border-color: root.tinta;
+                background: root.skills == "si" ? root.tinta : transparent;
+                if root.skills == "si" : Path {
+                    width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                    stroke: Palette.background; stroke-width: 2px;
+                    commands: "M 4.5 8 L 7 10.5 L 11.5 5.5";
+                }
+                if root.skills == "no" : Rectangle { width: 8px; height: 2px; background: root.tinta; }
+                if root.skills == "" : Text { text: "?"; font-size: 11px; font-weight: 700; color: root.tinta; accessible-role: none; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.marca; font-size: 0.85rem; color: root.tinta; accessible-role: none; }
+        }
+    }
+
+    // RON-024: quién se arrastra, dónde está el puntero (en la ventana) y qué tiene debajo; `foco`, el proveedor cuyo
+    // «Mover a…» recibe el foco cuando su fila aparece en el lugar nuevo.
+    global Arrastre {
+        in-out property <string> id;
+        in-out property <length> x;
+        in-out property <length> y;
+        in-out property <string> fila;
+        in-out property <string> grupo;
+        in-out property <string> foco;
+    }
+
+    // Un proveedor en su lugar: se arrastra, o se mueve con «Mover a…», que hace lo mismo con teclado y lector.
+    component FilaPuesto inherits Rectangle {
+        in property <Puesto> puesto;
+        in property <string> hace;
+        callback menu(Point, length);
+        callback soltar(string, string);
+        property <bool> arrastrando;
+        property <bool> debajo: Arrastre.id != "" && Arrastre.x >= self.absolute-position.x && Arrastre.x < self.absolute-position.x + self.width && Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
+        changed debajo => {
+            if (self.debajo) { Arrastre.fila = root.puesto.id; } else if (Arrastre.fila == root.puesto.id) { Arrastre.fila = ""; }
+        }
+        property <bool> pide-foco: Arrastre.foco == root.puesto.id;
+        function tomar-foco() { if (root.pide-foco) { Arrastre.foco = ""; mover.focus(); } }
+        init => { root.tomar-foco(); }
+        changed pide-foco => { root.tomar-foco(); }
+        min-height: 52px;
+        border-radius: 6px;
+        background: root.arrastrando || root.debajo ? Enfasis.fondo.transparentize(80%) : transparent;
+        ta := TouchArea {
+            mouse-cursor: root.arrastrando ? MouseCursor.grabbing : MouseCursor.grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && root.arrastrando) {
+                    root.arrastrando = false;
+                    let grupo = Arrastre.grupo;
+                    let fila = Arrastre.fila;
+                    Arrastre.id = "";
+                    Arrastre.grupo = "";
+                    Arrastre.fila = "";
+                    root.soltar(grupo, fila);
+                }
+                if (e.kind == PointerEventKind.cancel) { root.arrastrando = false; Arrastre.id = ""; }
+            }
+            moved => {
+                if (self.pressed && !root.arrastrando && !Modal.abierto && max(abs(self.mouse-x - self.pressed-x), abs(self.mouse-y - self.pressed-y)) > 6px) {
+                    root.arrastrando = true;
+                    Arrastre.id = root.puesto.id;
+                }
+                if (root.arrastrando) {
+                    Arrastre.x = self.absolute-position.x + self.mouse-x;
+                    Arrastre.y = self.absolute-position.y + self.mouse-y;
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 4px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: root.puesto.nombre; font-weight: 600; overflow: elide; color: Palette.foreground; accessible-role: none; }
+                MarcaSkills { skills: root.puesto.skills; marca: root.puesto.marca; }
+            }
+            VerticalLayout {
+                alignment: center;
+                mover := Boton {
+                    text: "Mover a…";
+                    etiqueta: "Mover a " + root.puesto.nombre + ", que " + root.hace + ". " + root.puesto.marca;
+                    clicked => { root.menu(self.absolute-position, self.height); }
+                }
+            }
+        }
+    }
+
+    component CajaGrupo inherits Rectangle {
+        in property <GrupoInicio> grupo;
+        callback menu(string, Point, length);
+        callback soltar(string, string, string);
+        property <bool> debajo: Arrastre.id != "" && Arrastre.x >= self.absolute-position.x && Arrastre.x < self.absolute-position.x + self.width && Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
+        changed debajo => {
+            if (self.debajo) { Arrastre.grupo = root.grupo.clave; } else if (Arrastre.grupo == root.grupo.clave) { Arrastre.grupo = ""; }
+        }
+        border-width: root.debajo ? 2px : 1px;
+        border-color: root.debajo ? #3A79E0 : Tono.trazo;
+        border-radius: 8px;
+        accessible-role: groupbox;
+        accessible-label: root.grupo.titulo;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            Text { text: root.grupo.titulo; font-weight: 600; color: Palette.foreground; }
+            Secundario { text: root.grupo.ayuda; font-size: 0.85rem; }
+            for p in root.grupo.gente : FilaPuesto {
+                puesto: p;
+                hace: root.grupo.hace;
+                menu(donde, alto) => { root.menu(p.id, donde, alto); }
+                soltar(g, f) => { root.soltar(p.id, g, f); }
+            }
+            if root.grupo.gente.length == 0 : Rectangle {
+                min-height: 52px;
+                Secundario { x: 12px; width: parent.width - 24px; text: "Vacío"; }
+            }
+        }
+    }
+
+    component ColumnaGrupos inherits VerticalLayout {
+        in property <[GrupoInicio]> grupos;
+        callback menu(string, Point, length);
+        callback soltar(string, string, string);
+        spacing: 12px;
+        alignment: start;
+        for g in root.grupos : CajaGrupo {
+            grupo: g;
+            menu(id, donde, alto) => { root.menu(id, donde, alto); }
+            soltar(id, a, f) => { root.soltar(id, a, f); }
+        }
+    }
+
     export component Ventana inherits Window {
         title: "ResearchCouncil";
         icon: @image-url("../../../marca/windows/researchcouncil-256.png");
@@ -409,7 +565,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
 
         // ----- clases de ancho (D3), secciones (D2) y primer arranque (ARR-002)
         in property <bool> primer-arranque;
-        in-out property <string> seccion: "ronda";
+        // Vacía mientras la Puerta dice si hay una ronda en curso.
+        in-out property <string> seccion;
         // El ancho se copia con changed: atado directo a width, el riel cambia el mínimo de la ventana y forma un ciclo.
         property <length> ancho-visto: 1280px;
         init => { self.ancho-visto = self.width; }
@@ -480,7 +637,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         function devolver-foco-de-la-capa() {
             if (root.seccion == "ronda" && root.capa-cual == "enviar" && root.enviar-visible) {
                 if (root.ancha) { enviar-ancha.focus(); } else { enviar-angosta.focus(); }
-            } else { teclas.focus(); }
+            } else if (root.seccion == "inicio" && root.capa-cual == "empezar") { empezar-boton.focus(); }
+            else if (root.seccion == "inicio") { distribucion-boton.focus(); }
+            else { teclas.focus(); }
         }
         // ESC-014: «Enviar a todos», junto al paso de las etapas que envían.
         in property <bool> enviar-visible;
@@ -489,6 +648,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <bool> dialogo-foco-en-cancelar;
         in property <string> dialogo-titulo;
         in property <string> dialogo-texto;
+        // Un texto que puede no caber en una ventana chica: se desplaza y los botones siguen a la vista.
+        in property <bool> dialogo-texto-largo;
         in property <bool> dialogo-con-campo;
         in-out property <string> dialogo-campo;
         in property <string> dialogo-casilla-texto;
@@ -519,6 +680,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
             else if (ronda && root.ancha && root.menu-cual == "ronda") { ronda-menu.focus(); }
             else if (ronda && !root.ancha && root.menu-cual == "angosta") { mas-angosta.focus(); }
             else if (ronda && !root.ancha && root.menu-cual == "paneles") { ver-todos.focus(); }
+            else if (root.seccion == "inicio" && root.menu-cual == "distribucion") { distribucion-boton.focus(); }
+            else if (root.seccion == "inicio") { Arrastre.foco = root.puesto-del-menu; }
             else { teclas.focus(); }
             root.menu-cual = "";
         }
@@ -541,28 +704,12 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         // ----- Ajustes (Configuracion.uxml); los textos de nucleo::ajustes los pone la interfaz
         in property <string> titulo-ajustes;
         in property <string> bienvenida;
-        in property <int> paso-guia;
-        in property <string> texto-paso-guia;
-        in property <[Plaza]> plazas;
         property <int> foco-formulario;
-        in property <[string]> nombres-investigador;
-        in property <[string]> nombres;
-        // Integrador y redactor: los mismos que verifican, los de clase operador (PART-055).
-        in property <[string]> nombres-rol;
-        in-out property <int> idx-integrador;
-        in-out property <int> idx-verificador1;
-        in-out property <int> idx-verificador2;
-        in-out property <int> idx-redactor;
-        // PART-056 (AC2): «Ninguno» y los operadores.
-        in property <[string]> nombres-verificador3;
-        in-out property <int> idx-verificador3;
-        in property <[string]> etiquetas-rol;
-        in property <string> aviso-consejo;
         in property <string> mensaje;
         in property <bool> mensaje-problema;
         in property <string> texto-cuentas;
         in property <string> texto-entrar;
-        in property <string> texto-ir-a-la-ronda;
+        in property <string> texto-ir-al-inicio;
         in property <[Cuenta]> cuentas;
         in property <bool> vista-cuenta;
         in property <string> cuenta-titulo;
@@ -585,7 +732,6 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <string> texto-abrir;
         in property <bool> puede-abrir;
         in property <string> como-copiar;
-        callback guardar();
         callback entrar(string);
         callback volver();
         callback comprobar();
@@ -593,6 +739,31 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         callback apariencia-elegida();
         callback copiar-ruta();
         callback abrir-carpeta();
+
+        // ----- Pantalla de inicio (RON-023 a RON-026); los textos los pone la interfaz desde nucleo::inicio
+        in property <string> flujo-nombre;
+        in property <string> flujo-detalle;
+        in property <[GrupoInicio]> grupos-izquierda;
+        in property <[GrupoInicio]> grupos-derecha;
+        in property <string> distribucion;
+        in property <string> simbologia;
+        in property <string> falta;
+        in property <bool> hay-ultima;
+        in property <string> mensaje-inicio;
+        in property <bool> mensaje-inicio-problema;
+        property <string> puesto-del-menu;
+        callback soltar-puesto(string, string, string);
+        callback guardar-distribucion();
+        callback pedir-empezar();
+        callback ver-ultima();
+        function menu-del-puesto(id: string, donde: Point, alto: length) {
+            root.puesto-del-menu = id;
+            root.menu-desde(donde, alto, "puesto:" + id);
+        }
+        // Dónde empieza la caja de los investigadores; la prueba de la interfaz arrastra desde ahí.
+        out property <length> grupos-x: grupos.absolute-position.x;
+        out property <length> grupos-y: grupos.absolute-position.y;
+        out property <length> grupos-ancho: grupos.width;
 
         // ----- Historial y Ayuda
         in property <[Anterior]> anteriores;
@@ -651,6 +822,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
             if (region == "lista") { lista.focus(); return true; }
             if (region == "cabecera") { mas-panel.focus(); return true; }
             if (region == "abajo") { paso-angosta.focus(); return true; }
+            if (region == "inicio") { distribucion-boton.focus(); return true; }
+            if (region == "ventana") { teclas.focus(); return true; }
             if (region == "formulario") { root.foco-formulario += 1; return true; }
             if (region == "barra") { volver.focus(); return true; }
             return false;
@@ -709,13 +882,116 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                     spacing: 4px;
                     alignment: start;
                     accessible-role: tab-list;
-                    ir-ronda := Boton { text: "Ronda"; primario: root.seccion == "ronda"; clicked => { root.ir("ronda"); } }
+                    ir-ronda := Boton { text: "Ronda"; primario: root.seccion == "ronda" || root.seccion == "inicio" || root.seccion == ""; clicked => { root.ir("ronda"); } }
                     Boton { text: "Historial"; primario: root.seccion == "historial"; clicked => { root.ir("historial"); } }
                     Boton { text: "Ajustes"; primario: root.seccion == "ajustes"; clicked => { root.ir("ajustes"); } }
                     Boton { text: "Ayuda"; primario: root.seccion == "ayuda"; clicked => { root.ir("ayuda"); } }
                 }
 
                 contenido := Rectangle {
+                    // Las secciones ocultas también miden: sin esto, la más ancha estira a todas en la clase compacta.
+                    min-width: 0px;
+                    // ===================== Pantalla de inicio (RON-023)
+                    VerticalLayout {
+                        visible: root.seccion == "inicio";
+                        padding: 8px;
+                        if root.compacta : HorizontalLayout {
+                            spacing: 8px;
+                            Boton { text: "Menú"; clicked => { root.cajon-abierto = true; } }
+                            Text { text: "Nueva ronda"; font-weight: 600; vertical-alignment: center; color: Palette.foreground; }
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                alignment: start;
+                                TituloBloque { text: "Nueva ronda"; font-size: 1.4rem; }
+                                // El flujo elegido: borde, marca y palabra, no solo color. Hoy hay uno.
+                                Rectangle {
+                                    border-width: 2px;
+                                    border-color: #3A79E0;
+                                    border-radius: 8px;
+                                    HorizontalLayout {
+                                        padding: 12px;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            alignment: start;
+                                            Rectangle {
+                                                width: 20px; height: 20px; border-radius: 10px;
+                                                border-width: 2px; border-color: #3A79E0;
+                                                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #3A79E0; }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 2px;
+                                            Text { text: root.flujo-nombre + " · Elegido"; font-weight: 600; color: Palette.foreground; }
+                                            Parrafo { text: root.flujo-detalle; }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    // Un nombre largo no cabe en la clase compacta: lo dice el lector y su menú.
+                                    distribucion-boton := Boton { text: root.compacta && root.distribucion.character-count > 14 ? "Distribución…" : "Distribución: " + root.distribucion; etiqueta: "Distribución: " + root.distribucion + ". Elegir otra o borrar"; clicked => { root.menu-desde(self.absolute-position, self.height, "distribucion"); } }
+                                    Boton { text: "Guardar como…"; etiqueta: "Guardar esta distribución como…"; clicked => { root.guardar-distribucion(); } }
+                                }
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        alignment: start;
+                                        MarcaSkills { skills: "si"; marca: "Con skills"; }
+                                        MarcaSkills { skills: "no"; marca: "Sin skills"; }
+                                    }
+                                    Secundario { text: root.simbologia; }
+                                }
+                                Secundario { text: "Arrastra a un proveedor a otro lugar, o usa su botón «Mover a…»."; }
+                                Parrafo {
+                                    text: root.mensaje-inicio;
+                                    color: root.mensaje-inicio-problema ? Tono.problema : Palette.foreground;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                    accessible-live-region: polite;
+                                }
+                                grupos := VerticalLayout {
+                                    if root.ancha : HorizontalLayout {
+                                        spacing: 12px;
+                                        for columna in [root.grupos-izquierda, root.grupos-derecha] : ColumnaGrupos {
+                                            horizontal-stretch: 1;
+                                            preferred-width: 0px;
+                                            grupos: columna;
+                                            menu(id, donde, alto) => { root.menu-del-puesto(id, donde, alto); }
+                                            soltar(id, g, f) => { root.soltar-puesto(id, g, f); }
+                                        }
+                                    }
+                                    if !root.ancha : VerticalLayout {
+                                        spacing: 12px;
+                                        for columna in [root.grupos-izquierda, root.grupos-derecha] : ColumnaGrupos {
+                                            grupos: columna;
+                                            menu(id, donde, alto) => { root.menu-del-puesto(id, donde, alto); }
+                                            soltar(id, g, f) => { root.soltar-puesto(id, g, f); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Fuera del desplazamiento: empezar siempre está a la vista, con el motivo si no se puede.
+                        VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 8px;
+                            spacing: 4px;
+                            if root.falta != "" : Parrafo { text: root.falta; color: Tono.problema; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                empezar-boton := Boton { text: "Empezar con " + root.flujo-nombre; primario: true; habilitado: root.falta == "" && !root.ocupado; clicked => { root.pedir-empezar(); } }
+                                if root.hay-ultima : Boton { text: "Ver la última ronda"; clicked => { root.ver-ultima(); } }
+                            }
+                        }
+                    }
+
                     // ===================== Ronda
                     VerticalLayout {
                         visible: root.seccion == "ronda";
@@ -917,60 +1193,26 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                 alignment: start;
                                 TituloBloque { text: root.titulo-ajustes; font-size: 1.4rem; }
                                 if root.primer-arranque : Parrafo { text: root.bienvenida; }
-                                if root.primer-arranque : Secundario { text: root.texto-paso-guia; }
-
-                                // Consejo y roles (D11)
-                                VerticalLayout {
-                                    visible: root.paso-guia != 2;
-                                    height: root.paso-guia != 2 ? self.preferred-height : 0px;
-                                    spacing: 8px;
-                                    TituloBloque { text: "Tu consejo"; }
-                                    Text { text: "Investigadores"; font-weight: 600; color: Palette.foreground; }
-                                    Secundario { text: "Responden la pregunta y después revisan a ciegas las respuestas de los otros. Elige al menos dos; en los demás, deja «Ninguno»."; }
-                                    for p[n] in root.plazas : Elegir {
-                                        etiqueta: "Investigador " + (n + 1);
-                                        opciones: root.nombres-investigador;
-                                        indice <=> p.indice;
-                                        // F4: el formulario empieza en el investigador 1.
-                                        property <int> pedido: n == 0 ? root.foco-formulario : 0;
-                                        changed pedido => { if (self.pedido > 0) { self.focus(); } }
-                                    }
-                                    Text { text: "Operadores"; font-weight: 600; color: Palette.foreground; }
-                                    Secundario { text: "Integran, verifican y redactan. El verificador 3 es opcional; los demás son obligatorios. Cada proveedor investiga u opera según su clase, y va en un solo lugar."; }
-                                    Elegir { etiqueta: root.etiquetas-rol[0]; opciones: root.nombres-rol; indice <=> root.idx-integrador; }
-                                    Elegir { etiqueta: root.etiquetas-rol[1]; opciones: root.nombres; indice <=> root.idx-verificador1; }
-                                    Elegir { etiqueta: root.etiquetas-rol[2]; opciones: root.nombres; indice <=> root.idx-verificador2; }
-                                    Elegir { etiqueta: root.etiquetas-rol[3]; opciones: root.nombres-verificador3; indice <=> root.idx-verificador3; }
-                                    Elegir { etiqueta: root.etiquetas-rol[4]; opciones: root.nombres-rol; indice <=> root.idx-redactor; }
-                                    if !root.primer-arranque : Secundario { text: root.aviso-consejo; }
-                                    HorizontalLayout { alignment: start; Boton { text: "Guardar"; primario: true; clicked => { root.guardar(); } } }
-                                    Parrafo {
-                                        text: root.mensaje;
-                                        color: root.mensaje-problema ? Tono.problema : Palette.foreground;
-                                        accessible-role: text;
-                                        accessible-label: self.text;
-                                        accessible-live-region: polite;
-                                    }
-                                }
 
                                 // Cuentas (D10): la sesión se deduce de la página, sin leer cookies.
                                 VerticalLayout {
-                                    visible: root.paso-guia != 1;
-                                    height: root.paso-guia != 1 ? self.preferred-height : 0px;
                                     spacing: 8px;
                                     TituloBloque { text: "Tus cuentas"; }
                                     Parrafo { text: root.texto-cuentas; }
-                                    for c in root.cuentas : HorizontalLayout {
+                                    for c[n] in root.cuentas : HorizontalLayout {
                                         spacing: 12px;
                                         VerticalLayout {
                                             Text { text: c.nombre; font-weight: 600; color: Palette.foreground; }
                                             Secundario { text: c.estado; }
                                         }
-                                        Boton { text: root.texto-entrar; clicked => { root.entrar(c.id); } }
+                                        // F4: Ajustes empieza en la primera cuenta.
+                                        property <int> pedido: n == 0 ? root.foco-formulario : 0;
+                                        changed pedido => { if (self.pedido > 0) { entrar-boton.focus(); } }
+                                        entrar-boton := Boton { text: root.texto-entrar; etiqueta: root.texto-entrar + ", " + c.nombre; clicked => { root.entrar(c.id); } }
                                     }
                                     if root.primer-arranque : HorizontalLayout {
                                         alignment: start;
-                                        Boton { text: root.texto-ir-a-la-ronda; primario: true; clicked => { root.empezar(); } }
+                                        Boton { text: root.texto-ir-al-inicio; primario: true; clicked => { root.empezar(); } }
                                     }
                                 }
 
@@ -1005,6 +1247,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                         if root.puede-abrir : Boton { text: root.texto-abrir; clicked => { root.abrir-carpeta(); } }
                                     }
                                     Secundario { text: root.como-copiar; }
+                                    if root.mensaje != "" : Parrafo { text: root.mensaje; color: root.mensaje-problema ? Tono.problema : Palette.foreground; }
                                 }
                             }
                         }
@@ -1052,6 +1295,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                 TituloBloque { text: "Cómo funciona una ronda"; }
                                 Parrafo { text: "Haces una pregunta a varios proveedores de IA a la vez, cada uno en su página y con tu cuenta: son los investigadores. Después cada investigador revisa a ciegas lo que respondieron los demás, como un par revisor: comprueba en la web lo que afirman y anota en qué coinciden, en qué no y qué pudo comprobar. Luego trabajan los operadores: un integrador junta esos hallazgos en una integración, dos verificadores hacen una última revisión de las fuentes y un redactor escribe la respuesta final."; }
                                 Parrafo { text: "La app pega, envía cuando tú lo confirmas, captura y arma el informe. Antes de enviar te dice qué activar en cada proveedor; también puedes enviar a mano en cada página."; }
+                                TituloBloque { text: "Antes de empezar"; }
+                                Parrafo { text: "La pantalla de inicio muestra quién hace qué en la ronda siguiente. Arrastra a un proveedor a otro lugar, o usa su botón «Mover a…». Si el lugar está lleno, los dos se intercambian. Si una página no sirve para un puesto, la app te dice por qué y no mueve a nadie."; }
+                                Parrafo { text: "Con «Guardar como…» conservas una distribución con nombre. «Recomendada» existe siempre. Al pulsar «Empezar con Investigación completa» ves un resumen, y nada empieza hasta que confirmas. Los puestos quedan fijos en la ronda; si alguien falla, usa «Reemplazar a quien falla en un puesto…» en el menú «Ronda…»."; }
                                 TituloBloque { text: "Las siete etapas"; }
                                 Parrafo { text: "1. Pregunta: escribes la pregunta y la app la pega en cada página."; }
                                 Parrafo { text: "2. Investigación: en cada página activas la búsqueda web o la investigación profunda; después envías con «Enviar a todos» o a mano. Cuando terminan, la app captura las respuestas."; }
@@ -1061,8 +1307,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                 Parrafo { text: "6. Redacción: el redactor recibe todo el material en un archivo adjunto y escribe la respuesta final."; }
                                 Parrafo { text: "7. Informe: la app comprueba las direcciones web que citaron los verificadores y arma una carpeta con el informe en Markdown y PDF y las respuestas de cada investigador."; }
                                 TituloBloque { text: "Palabras de la app"; }
-                                Parrafo { text: "Proveedores: los servicios de IA de tu consejo (ChatGPT, Gemini, Muse y los demás). Cada uno tiene su clase: investiga u opera, nunca las dos cosas."; }
-                                Parrafo { text: "Investigadores: los proveedores que eliges en Ajustes, de dos a siete. Responden la pregunta y después, en la Revisión de pares, revisan a ciegas las respuestas de los otros."; }
+                                Parrafo { text: "Proveedores: los servicios de IA de tu consejo (ChatGPT, Gemini, Muse y los demás). En la pantalla de inicio eliges quién investiga y quién toma cada puesto."; }
+                                Parrafo { text: "Investigadores: los proveedores que responden, de dos a siete. Responden la pregunta y después, en la Revisión de pares, revisan a ciegas las respuestas de los otros."; }
                                 Parrafo { text: "Operadores: los proveedores con un rol: el integrador, dos o tres verificadores y el redactor. Cada uno trabaja en su etapa; el redactor puede ser el mismo integrador."; }
                                 TituloBloque { text: "Atajos de teclado"; }
                                 Parrafo { text: "F1 y F2: el panel anterior y el siguiente. Ctrl+Mayús+Tab y Ctrl+Tab hacen lo mismo."; }
@@ -1199,6 +1445,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                     else { dialogo-aceptar-boton.focus(); }
                 }
                 init => { self.enfocar(); }
+                // Un diálogo que abre otro reusa esta capa y `init` no vuelve a correr.
+                property <string> titulo: root.dialogo-titulo;
+                changed titulo => { self.enfocar(); }
                 property <int> escapes: Modal.escapes;
                 // Con opciones, Tab después de «Cancelar» vuelve a la primera; si volviera a «Cancelar», no se llegaría a ninguna.
                 property <int> vueltas;
@@ -1226,7 +1475,16 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                         padding: 16px;
                         spacing: 12px;
                         TituloBloque { text: root.dialogo-titulo; }
-                        Parrafo { text: root.dialogo-texto; }
+                        if !root.dialogo-texto-largo : Parrafo { text: root.dialogo-texto; }
+                        if root.dialogo-texto-largo : rollo-texto := ScrollView {
+                            min-height: 80px;
+                            preferred-height: largo.preferred-height;
+                            vertical-stretch: 1;
+                            largo := VerticalLayout {
+                                alignment: start;
+                                Parrafo { text: root.dialogo-texto; }
+                            }
+                        }
                         Rectangle {
                             visible: root.dialogo-con-campo;
                             height: root.dialogo-con-campo ? 96px : 0px;

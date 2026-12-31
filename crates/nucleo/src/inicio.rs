@@ -22,6 +22,32 @@ pub const SIN_SKILLS: &str = "Sin skills";
 pub const SKILLS_SIN_COMPROBAR: &str = "Skills sin comprobar";
 pub const SIMBOLOGIA: &str = "Con skills: este proveedor permite usar skills en su página. No indica cuáles tienes instaladas.";
 
+pub const FLUJO: &str = "Investigación completa";
+pub const FLUJO_DETALLE: &str = "Siete modelos investigan, se revisan entre sí y otros integran, verifican y redactan. Para preguntas que exigen fuentes.";
+pub const SIN_GUARDAR: &str = "Sin guardar";
+pub const CONFIRMAR_TITULO: &str = "¿Seguro que quieres empezar con Investigación completa?";
+pub const CONFIRMAR_BOTON: &str = "Sí, empezar";
+pub const CONFIRMAR_VOLVER: &str = "Volver";
+pub const VOLVER_A_LOS_PUESTOS: &str = "Volver a los puestos";
+pub const EMPEZAR_OTRA: &str = "Empezar otra ronda";
+pub const RONDA_SIN_TERMINAR: &str = "Solo antes de pegar la pregunta o con el informe ya armado. Si no vas a terminarla, abandónala.";
+pub const GUARDAR_TITULO: &str = "Guardar esta distribución";
+pub const GUARDAR_TEXTO: &str =
+    "Escribe un nombre. Guarda quién investiga y quién tiene cada puesto; no guarda la pregunta.";
+
+/// Quienes abrieron su página sin mostrar dónde escribir.
+pub fn aviso_sin_sesion(ids: &[String]) -> String {
+    let (verbo, donde) = if ids.len() == 1 {
+        ("no muestra", "su página")
+    } else {
+        ("no muestran", "sus páginas")
+    };
+    format!(
+        "{} {verbo} dónde escribir. Entra a tu cuenta en {donde}, o cambia los puestos con «Ronda…» → «{VOLVER_A_LOS_PUESTOS}».",
+        en_lista(ids)
+    )
+}
+
 pub const YA_SON_SIETE: &str = "Ya hay siete investigadores: elige en lugar de quién.";
 pub const YA_SON_TRES: &str = "Ya hay tres verificadores: elige en lugar de quién.";
 
@@ -44,8 +70,42 @@ pub const GRUPOS: [Grupo; 5] = [
 ];
 
 impl Grupo {
+    /// Cómo lo nombra la ventana.
+    pub fn clave(self) -> &'static str {
+        match self {
+            Grupo::Investigan => "investigan",
+            Grupo::Integra => "integra",
+            Grupo::Verifican => "verifican",
+            Grupo::Redacta => "redacta",
+            Grupo::Fuera => "fuera",
+        }
+    }
+
+    pub fn titulo(self, cuantos: usize) -> String {
+        let t = match self {
+            Grupo::Investigan => "Investigan",
+            Grupo::Integra => return "Integra".into(),
+            Grupo::Verifican => "Verifican",
+            Grupo::Redacta => return "Redacta".into(),
+            Grupo::Fuera => "No participan",
+        };
+        format!("{t} ({cuantos})")
+    }
+
+    pub fn ayuda(self) -> &'static str {
+        match self {
+            Grupo::Investigan => {
+                "De dos a siete. Responden la pregunta y después se revisan entre sí a ciegas."
+            }
+            Grupo::Integra => "Lee los hallazgos y escribe la integración.",
+            Grupo::Verifican => "Dos o tres. Revisan las fuentes por separado.",
+            Grupo::Redacta => "Escribe la respuesta final. Puede ser quien integra.",
+            Grupo::Fuera => "Su página no se abre en esta ronda.",
+        }
+    }
+
     /// «Kimi integra.»
-    fn hace(self) -> &'static str {
+    pub fn hace(self) -> &'static str {
         match self {
             Grupo::Investigan => "investiga",
             Grupo::Integra => "integra",
@@ -146,6 +206,17 @@ impl Reparto {
             &ronda::investigadores_por_defecto(conocidos, &roles),
             &roles,
         )
+    }
+
+    /// Los mismos lugares, sin mirar el orden dentro de cada uno.
+    pub fn igual_que(&self, otro: &Reparto) -> bool {
+        let ordenado = |r: &Reparto| {
+            let mut r = r.clone();
+            r.investigan.sort();
+            r.verifican.sort();
+            r
+        };
+        ordenado(self) == ordenado(otro)
     }
 
     pub fn roles(&self) -> RolesElegidos {
@@ -450,7 +521,8 @@ impl Reparto {
             self.mensajes()
         ));
         let (si, no, sin) = (con(Some(true)), con(Some(false)), con(None));
-        let mut partes = vec![format!("{} iniciadas", si.len())];
+        let s = if si.len() == 1 { "" } else { "s" };
+        let mut partes = vec![format!("{} iniciada{s}", si.len())];
         if !no.is_empty() {
             partes.push(format!("sin iniciar: {}", en_lista(&no)));
         }
@@ -571,7 +643,7 @@ pub fn guardar_distribucion(
     if nombre.chars().count() > 40 {
         return Err("El nombre puede tener hasta 40 caracteres.".into());
     }
-    if nombre.to_lowercase() == RECOMENDADA.to_lowercase() {
+    if mismo_nombre(&nombre, RECOMENDADA) {
         return Err(
             "«Recomendada» existe siempre y no se puede cambiar. Elige otro nombre.".into(),
         );
@@ -595,8 +667,19 @@ pub fn guardar_distribucion(
     Ok(nombre)
 }
 
+/// Sin mirar mayúsculas ni espacios de más.
+pub fn mismo_nombre(a: &str, b: &str) -> bool {
+    let limpio = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    limpio(a) == limpio(b)
+}
+
 fn es_de_nombre(v: &Value, nombre: &str) -> bool {
-    cadena(campo(v, "nombre")).to_lowercase() == nombre.to_lowercase()
+    mismo_nombre(&cadena(campo(v, "nombre")), nombre)
         && cadena(campo(v, "flujo")) == ronda::INVESTIGACION_COMPLETA
 }
 
@@ -702,6 +785,9 @@ mod pruebas {
         assert_eq!(puestos(&x), "kimi|qwen,deepseek|glm|7");
         assert_eq!(x.falta(), None);
         assert_eq!(x.roles().verificador3, "");
+        // Volver a ponerlo da la misma distribución.
+        assert!(mover(&x, "perplexity", A(Verifican)).unwrap().igual_que(&r));
+        assert!(!x.igual_que(&r));
         let x = mover(&x, "qwen", A(Fuera)).unwrap();
         assert_eq!(x.falta(), Some("Faltan verificadores: son dos o tres."));
 
@@ -895,6 +981,15 @@ mod pruebas {
         assert_eq!(
             texto_de_skills(datos::skills(&datos::SPECS_JSON, "nuevo")),
             SKILLS_SIN_COMPROBAR
+        );
+    }
+
+    #[test]
+    fn el_aviso_de_sesion_nombra_a_quienes_faltan() {
+        assert!(aviso_sin_sesion(&["muse".into()]).starts_with("Muse no muestra dónde escribir."));
+        assert!(
+            aviso_sin_sesion(&["muse".into(), "grok".into()])
+                .starts_with("Muse y Grok no muestran dónde escribir.")
         );
     }
 
