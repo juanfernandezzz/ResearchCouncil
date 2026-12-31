@@ -8,6 +8,7 @@ pub mod datos;
 pub mod diagnosticos;
 pub mod dominio;
 pub mod informe;
+pub mod inicio;
 mod nfd;
 pub mod parseos;
 pub mod prompts;

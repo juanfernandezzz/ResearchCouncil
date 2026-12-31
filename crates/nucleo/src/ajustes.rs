@@ -124,7 +124,7 @@ pub fn guardar_seleccion_con(
 
 /// Crea la carpeta si falta, escribe a un temporal de esa carpeta y recién al terminar lo renombra
 /// sobre el archivo: un corte a mitad de la escritura deja el archivo anterior entero (D21).
-fn reemplazar(
+pub(crate) fn reemplazar(
     ruta: &Path,
     escribir: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -221,7 +221,7 @@ pub fn leer_apariencia(contenido: Option<&str>) -> Apariencia {
 }
 
 /// El archivo si existe; un error que no sea «no existe» se devuelve, para no reescribirlo perdiendo lo que tenía.
-fn leer_si_existe(ruta: &Path) -> io::Result<Option<String>> {
+pub(crate) fn leer_si_existe(ruta: &Path) -> io::Result<Option<String>> {
     match std::fs::read_to_string(ruta) {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),

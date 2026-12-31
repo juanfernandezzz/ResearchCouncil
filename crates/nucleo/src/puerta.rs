@@ -7,6 +7,7 @@ use crate::archivos;
 use crate::datos;
 use crate::dominio;
 use crate::informe;
+use crate::inicio::{Grupo, impedimento};
 use crate::parseos;
 use crate::prompts;
 use crate::registro::{self, Hecho, RegistroLeido};
@@ -4132,12 +4133,10 @@ impl Puerta {
         let leido = self.leer_registro()?;
         let fuera = retiros(&leido.hechos, &id);
         let verificadores = self.roles.verificadores();
-        let sin_limite = |p: &str| {
-            let (maximo, _) = chatcog::specs::attachments(&self.specs, p, false);
-            chatcog::specs::max_message_chars(&self.specs, p).is_none()
-                && (puesto == "verificador" || maximo != Some(0))
-                && (puesto != "redactor"
-                    || chatcog::specs::max_file_bytes(&self.specs, p).is_none())
+        let grupo = match puesto {
+            "integrador" => Grupo::Integra,
+            "redactor" => Grupo::Redacta,
+            _ => Grupo::Verifican,
         };
         let entran = datos::ids_de_la_ronda(&self.specs)
             .into_iter()
@@ -4147,7 +4146,7 @@ impl Puerta {
                     && !verificadores.contains(&p.as_str())
                     && (puesto != "verificador"
                         || (*p != self.roles.integrador && *p != self.roles.redactor))
-                    && sin_limite(p)
+                    && impedimento(&self.specs, p, grupo).is_none()
             })
             .collect();
         Ok((entran, puesto == "verificador" && verificadores.len() > 1))

@@ -103,6 +103,17 @@ pub fn cita_con_su_dominio(specs: &str, id: &str) -> bool {
     dice(specs, id, "citaConSuDominio", true)
 }
 
+/// RON-024: si la página de ese proveedor permite usar skills; None si no se comprobó.
+pub fn skills(specs: &str, id: &str) -> Option<bool> {
+    match spec(specs, id) {
+        Some(Value::Object(o)) => o.iter().find_map(|(k, v)| match v {
+            Value::Bool(b) if k.as_str() == Some("skills") => Some(*b),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
 fn dice(specs: &str, id: &str, clave: &str, valor: bool) -> bool {
     matches!(spec(specs, id), Some(Value::Object(o))
         if o.iter().any(|(k, v)| k.as_str() == Some(clave) && *v == Value::Bool(valor)))
