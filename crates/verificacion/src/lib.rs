@@ -3,6 +3,7 @@
 //! ni sesión de los paneles (INV-VER-002), sin encabezados propios y sin leer el cuerpo.
 
 mod descarga;
+pub use descarga::Falla;
 
 use nucleo::urls::Http;
 use std::time::Duration;

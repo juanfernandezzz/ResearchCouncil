@@ -70,10 +70,11 @@ Propósito: abrir la app en la carpeta de datos correcta, guiar el primer arranq
 - Plataforma: windows
 
 ### ARR-009 · Instalar la actualización en Windows
-- Qué hace: al tocar «Actualizar», descarga el instalador al temporal con barra «Descargando la versión {v}… {p} %»; si la descarga queda incompleta o falla, «No se pudo descargar la actualización. Revisa tu conexión.» con «Reintentar»; si no, «Instalando… la app se reinicia sola.», corre el instalador con /SILENT y cierra la app; si el instalador no abre, «No se pudo abrir el instalador (error {n}).».
+- Qué hace: al tocar «Actualizar», baja del Release de esa versión su huella (`sha256.txt`) y después el instalador, a una carpeta nueva del temporal, con barra «Descargando la versión {v}… {p} %». Si el sha256 de lo descargado no es el publicado, lo borra y dice «La actualización descargada no coincide con la publicada, así que no se abrió. Vuelve a intentarlo.» con «Reintentar» (PART-078). Si falta la huella, o la descarga queda incompleta o falla, «No se pudo descargar la actualización. Revisa tu conexión.» con «Reintentar»; si no, «Instalando… la app se reinicia sola.», corre el instalador con /SILENT y cierra la app; si el instalador no abre, «No se pudo abrir el instalador (error {n}).».
 - Condición y resultado observable: tras actualizar, la app vuelve a abrirse sola con la versión nueva.
+- Límite: la huella está en el mismo Release, así que no protege si alguien entra a la cuenta de GitHub; eso lo cierra firmar el instalador.
 - Fuente: unity/Assets/Interfaz/Actualizador.cs:66-117
-- Prueba: manual — 1. Instalar una versión anterior en un usuario de prueba. 2. Abrir la app y tocar «Actualizar». 3. Comprobar la barra, el cierre y que reabre con la versión nueva.
+- Prueba: vector — crates/verificacion/src/descarga.rs (un_instalador_que_no_es_el_publicado_se_borra) ; manual — 1. Instalar una versión anterior en un usuario de prueba. 2. Abrir la app y tocar «Actualizar». 3. Comprobar la barra, el cierre y que reabre con la versión nueva.
 - Plataforma: windows
 
 ### ARR-010 · Actualización en Android

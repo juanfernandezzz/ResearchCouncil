@@ -7,11 +7,29 @@ pub const RELEASE: &str =
     "https://github.com/juanfernandezzz/ResearchCouncil/releases/latest/download/";
 pub const ARCHIVO_VERSION: &str = "version.txt";
 pub const ARCHIVO_INSTALADOR: &str = "ResearchCouncil-instalador.exe";
+/// PART-078: el sha256 del instalador que calculó el CI; publicar.ps1 lo sube junto a él.
+pub const ARCHIVO_HUELLA: &str = "sha256.txt";
 
 pub const BOTON_ACTUALIZAR: &str = "Actualizar";
 pub const BOTON_REINTENTAR: &str = "Reintentar";
 pub const INSTALANDO: &str = "Instalando… la app se reinicia sola.";
 pub const SIN_DESCARGA: &str = "No se pudo descargar la actualización. Revisa tu conexión.";
+
+pub const NO_COINCIDE: &str = "La actualización descargada no coincide con la publicada, así que no se abrió. Vuelve a intentarlo.";
+
+/// PART-078: un archivo del Release de esa versión, y no del último: una publicación a mitad de la descarga no
+/// mezcla el instalador de una con la huella de otra.
+pub fn url_de_version(version: &str, archivo: &str) -> String {
+    format!(
+        "https://github.com/juanfernandezzz/ResearchCouncil/releases/download/v{version}/{archivo}"
+    )
+}
+
+/// PART-078: el sha256 que dice sha256.txt, en minúsculas; None si no son 64 cifras hexadecimales.
+pub fn huella(texto: &str) -> Option<String> {
+    let h = texto.trim();
+    (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| h.to_ascii_lowercase())
+}
 
 pub fn es_nueva(actual: &str, publicada: &str) -> bool {
     let (Some(a), Some(p)) = (version(actual), version(publicada)) else {
@@ -113,6 +131,25 @@ pub fn no_abre(codigo: i64) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    // PART-078: sha256.txt lo escribe Get-FileHash, en mayúsculas; una página de error no es una huella.
+    #[test]
+    fn la_huella_son_64_cifras_hexadecimales() {
+        let h = "0123456789ABCDEF".repeat(4);
+        assert_eq!(huella(&h), Some(h.to_lowercase()));
+        assert_eq!(huella(&format!("{h}\r\n")), Some(h.to_lowercase()));
+        for malo in ["", "Not Found", &h[1..], &format!("{h}0"), &"g".repeat(64)] {
+            assert_eq!(huella(malo), None, "{malo}");
+        }
+    }
+
+    #[test]
+    fn la_descarga_sale_del_release_de_esa_version() {
+        assert_eq!(
+            url_de_version("0.3.6", ARCHIVO_HUELLA),
+            "https://github.com/juanfernandezzz/ResearchCouncil/releases/download/v0.3.6/sha256.txt"
+        );
+    }
 
     // ARR-008 e INV-ARR-002: solo es nueva una versión publicada mayor.
     #[test]
