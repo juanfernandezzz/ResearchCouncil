@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const BOTON: &str = "Respaldar investigaciones";
 pub const TITULO_SELECTOR: &str = "Elige dónde guardar el respaldo";
@@ -31,7 +32,12 @@ pub struct Respaldo {
 
 /// Copia las investigaciones de `datos` a una carpeta nueva dentro de `destino`. Lo que falla no corta el resto.
 pub fn respaldar(datos: &Path, destino: &Path, sello: &str) -> Result<Respaldo, String> {
-    let hay = |c: &str| fs::read_dir(datos.join(c)).is_ok_and(|mut d| d.next().is_some());
+    // Sin seguir enlaces, ni siquiera para mirar: uno puede llevar a las sesiones.
+    let hay = |c: &str| {
+        let d = datos.join(c);
+        fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir())
+            && fs::read_dir(d).is_ok_and(|mut e| e.next().is_some())
+    };
     if !CARPETAS.iter().any(|c| hay(c)) {
         return Err(SIN_INVESTIGACIONES.into());
     }
@@ -51,7 +57,15 @@ pub fn respaldar(datos: &Path, destino: &Path, sello: &str) -> Result<Respaldo, 
         fs::copy(desde, hasta).map(|_| ())
     });
     if fallaron.is_empty() {
-        fs::rename(&carpeta, &entera).map_err(no_se_pudo)?;
+        // En Windows, un antivirus con un archivo recién copiado abierto frena el cambio de nombre por un momento.
+        let mut intentos = 0;
+        while let Err(e) = fs::rename(&carpeta, &entera) {
+            intentos += 1;
+            if intentos == 10 {
+                return Err(no_se_pudo(e));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
         carpeta = entera;
     }
     Ok(Respaldo {
@@ -77,8 +91,9 @@ fn copiar(
                     fs::create_dir(&hasta)?;
                     for e in fs::read_dir(&desde)? {
                         let nombre = e?.file_name();
-                        // Las descargas a medio guardar de un panel.
-                        if nombre != ".parcial" {
+                        // Las descargas a medio guardar de un panel y los PDF a medio escribir de un informe.
+                        let n = nombre.to_string_lossy();
+                        if n != ".parcial" && !(n.starts_with('~') && n.ends_with(".tmp")) {
                             pendientes.push(ruta.join(nombre));
                         }
                     }
@@ -152,6 +167,7 @@ mod pruebas {
                 "archivos/r1/abc.pdf",
                 "archivos/r1/etapas/P1-1.pdf",
                 "archivos/r1/.parcial/grok-1.parcial",
+                "informes/2026-12-31 1830 - Título/~4120-3.tmp",
                 "informes/2026-12-31 1830 - Título/Respuestas de los investigadores/1 - Claude.md",
                 "revisiones-pares/revision.txt",
                 "redactor/redactor.txt",
@@ -242,6 +258,15 @@ mod pruebas {
         let r = respaldar(&p.datos(), &p.destino(), SELLO).unwrap();
         assert_eq!(r.fallaron, ["informes/enlace", "redactor"]);
         assert!(!archivos(&r.carpeta).iter().any(|a| a.contains("Cookies")));
+
+        // Tampoco para saber si hay algo que copiar.
+        for c in ["conversaciones", "archivos", "informes", "revisiones-pares"] {
+            fs::remove_dir_all(p.datos().join(c)).unwrap();
+        }
+        assert_eq!(
+            respaldar(&p.datos(), &p.destino(), "otro"),
+            Err(SIN_INVESTIGACIONES.to_string())
+        );
     }
 
     // Un respaldo cortado o al que le falta algo no se confunde con uno entero.

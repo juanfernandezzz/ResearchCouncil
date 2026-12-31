@@ -31,4 +31,6 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # Lo que va a leer la app, por la misma dirección que usa la app.
 $leida = curl.exe -sL "https://github.com/$app/releases/latest/download/version.txt"
 if ($leida -ne $version) { Write-Host "publicar: la dirección de la app responde $leida y no $version"; exit 1 }
+$huella = curl.exe -sL "https://github.com/$app/releases/download/v$version/sha256.txt"
+if ($huella -ne $sha) { Write-Host "publicar: la huella que lee la app es $huella y no $sha"; exit 1 }
 Write-Host "publicar: $version publicada; sha256 $sha"
