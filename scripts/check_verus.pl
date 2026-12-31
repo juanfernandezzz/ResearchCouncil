@@ -1,7 +1,7 @@
 # Lo que Verus demuestra y lo que la app compila es el mismo texto (ADR-0015). Falla si en crates/verificado:
 #   - algo de Verus queda a la vista de la app, o código que corre queda a la vista solo de Verus;
 #   - una función no lleva verus_spec, porque Verus la saltaría sin avisar;
-#   - la compilación normal trae alguna dependencia.
+#   - la compilación normal trae alguna dependencia, o un crate enciende la función «verus».
 use strict;
 use warnings;
 
@@ -11,7 +11,8 @@ my $llave = qr/(\{(?:[^{}]++|(?-1))*+\})/;
 sub faltas {
     my ($t) = @_;
     my @f;
-    $t =~ s{//[^\n]*}{}g;
+    # Comentarios y literales, en una pasada: una llave dentro de un literal descuadraría los bloques.
+    $t =~ s{//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\[^']+|\\'|[^'\\])'}{}gs;
     # Fuera lo que solo ve Verus, y nada más que eso.
     $t =~ s/#!\[cfg_attr\(verus_only, feature\(proc_macro_hygiene\)\)\]//;
     $t =~ s/#\[cfg\(verus_only\)\]\s*use vstd::prelude::\*;//g;
@@ -39,6 +40,7 @@ for my $mal (
     "#[cfg(verus_only)]\n$bien",
     "#[cfg(verus_only)]\nverus! {\npub fn c() {}\n}\n",
     "use vstd::prelude::*;\n",
+    "#[cfg(verus_only)]\nproof! { seq!['{', '{'] }\nfn d() {}\n#[cfg(verus_only)]\nproof! { seq!['}', '}'] }\n",
 ) {
     die "la comprobación no funciona: deja pasar\n$mal" unless faltas("$bien$mal");
 }
@@ -55,6 +57,11 @@ my @arbol = `cargo tree --locked -p verificado -e normal,build --target all --pr
 die "cargo tree falló\n" if $? || !@arbol;
 shift @arbol;
 push @mal, map { chomp; "file=crates/verificado/Cargo.toml::la app compilaría $_" } @arbol;
+
+my $consumo = `cargo tree --locked --workspace -e features --target all -i verificado`;
+die "cargo tree falló\n" if $? || !$consumo;
+push @mal, 'file=Cargo.toml::un crate enciende la función «verus» de verificado, y la app compilaría vstd'
+    if $consumo =~ /^\W*verificado feature "verus"/m;
 
 print "::error $_\n" for @mal;
 exit(@mal ? 1 : 0);
