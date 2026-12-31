@@ -608,8 +608,12 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     // RON-021: al abandonar la ronda se aplica el consejo guardado, sin reabrir.
     i.dialogo_abandonar();
     ui.invoke_dialogo_aceptar();
-    let filas = |i: &Interfaz| i.filas.iter().filter(|f| !f.rol).count();
-    hasta(30, || filas(i) == sin_grok.len() && !ui.get_ocupado()).await;
+    // La fila al frente se marca en el refresco que sigue a las filas nuevas.
+    let lista = |i: &Interfaz| {
+        i.filas.iter().filter(|f| !f.rol).count() == sin_grok.len()
+            && i.filas.iter().any(|f| f.actual)
+    };
+    hasta(30, || lista(i) && !ui.get_ocupado()).await;
     comprobar_ronda(a, i, "el cambio se aplica al abandonar la ronda", &sin_grok);
     arrastrar_una_fila(a, i).await;
     Ok(())
