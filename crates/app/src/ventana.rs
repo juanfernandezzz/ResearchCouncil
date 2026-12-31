@@ -452,7 +452,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         callback menu(Point, length);
         callback soltar(string, string);
         property <bool> arrastrando;
-        property <bool> debajo: Arrastre.id != "" && Arrastre.x >= self.absolute-position.x && Arrastre.x < self.absolute-position.x + self.width && Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
+        // Lo que queda tapado por el desplazamiento no cuenta: se soltaría en un lugar que no se ve.
+        in property <bool> a-la-vista;
+        property <bool> debajo: root.a-la-vista && Arrastre.id != "" && Arrastre.x >= self.absolute-position.x && Arrastre.x < self.absolute-position.x + self.width && Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
         changed debajo => {
             if (self.debajo) { Arrastre.fila = root.puesto.id; } else if (Arrastre.fila == root.puesto.id) { Arrastre.fila = ""; }
         }
@@ -514,7 +516,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <GrupoInicio> grupo;
         callback menu(string, Point, length);
         callback soltar(string, string, string);
-        property <bool> debajo: Arrastre.id != "" && Arrastre.x >= self.absolute-position.x && Arrastre.x < self.absolute-position.x + self.width && Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
+        // Lo que queda tapado por el desplazamiento no cuenta: se soltaría en un lugar que no se ve.
+        in property <bool> a-la-vista;
+        property <bool> debajo: root.a-la-vista && Arrastre.id != "" && Arrastre.x >= self.absolute-position.x && Arrastre.x < self.absolute-position.x + self.width && Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
         changed debajo => {
             if (self.debajo) { Arrastre.grupo = root.grupo.clave; } else if (Arrastre.grupo == root.grupo.clave) { Arrastre.grupo = ""; }
         }
@@ -529,6 +533,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
             Text { text: root.grupo.titulo; font-weight: 600; color: Palette.foreground; }
             Secundario { text: root.grupo.ayuda; font-size: 0.85rem; }
             for p in root.grupo.gente : FilaPuesto {
+                a-la-vista: root.a-la-vista;
                 puesto: p;
                 hace: root.grupo.hace;
                 menu(donde, alto) => { root.menu(p.id, donde, alto); }
@@ -543,11 +548,13 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
 
     component ColumnaGrupos inherits VerticalLayout {
         in property <[GrupoInicio]> grupos;
+        in property <bool> a-la-vista;
         callback menu(string, Point, length);
         callback soltar(string, string, string);
         spacing: 12px;
         alignment: start;
         for g in root.grupos : CajaGrupo {
+            a-la-vista: root.a-la-vista;
             grupo: g;
             menu(id, donde, alto) => { root.menu(id, donde, alto); }
             soltar(id, a, f) => { root.soltar(id, a, f); }
@@ -900,7 +907,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                             Boton { text: "Menú"; clicked => { root.cajon-abierto = true; } }
                             Text { text: "Nueva ronda"; font-weight: 600; vertical-alignment: center; color: Palette.foreground; }
                         }
-                        ScrollView {
+                        vista-inicio := ScrollView {
+                            property <bool> con-el-puntero: Arrastre.y >= self.absolute-position.y && Arrastre.y < self.absolute-position.y + self.height;
                             VerticalLayout {
                                 padding: 16px;
                                 spacing: 12px;
@@ -958,6 +966,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                     if root.ancha : HorizontalLayout {
                                         spacing: 12px;
                                         for columna in [root.grupos-izquierda, root.grupos-derecha] : ColumnaGrupos {
+                                            a-la-vista: vista-inicio.con-el-puntero;
                                             horizontal-stretch: 1;
                                             preferred-width: 0px;
                                             grupos: columna;
@@ -968,6 +977,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                     if !root.ancha : VerticalLayout {
                                         spacing: 12px;
                                         for columna in [root.grupos-izquierda, root.grupos-derecha] : ColumnaGrupos {
+                                            a-la-vista: vista-inicio.con-el-puntero;
                                             grupos: columna;
                                             menu(id, donde, alto) => { root.menu-del-puesto(id, donde, alto); }
                                             soltar(id, g, f) => { root.soltar-puesto(id, g, f); }

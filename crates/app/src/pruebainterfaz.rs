@@ -256,6 +256,20 @@ async fn comprobar_el_inicio(a: &mut Anotador, i: &Rc<Interfaz>) {
         ),
     );
 
+    // Soltar sobre el pie fijo, con una caja tapada debajo, no mueve a nadie.
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 600.0));
+    esperar(400).await;
+    let (x, y, ancho) = (ui.get_grupos_x(), ui.get_grupos_y(), ui.get_grupos_ancho());
+    arrastrar(ui, (x + 60.0, y + 80.0), (x + ancho * 0.75, 585.0)).await;
+    a.anotar(
+        *i.reparto.borrow() == r,
+        "soltar donde no se ve ningún lugar no mueve a nadie",
+        &cajas(i),
+    );
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1000.0));
+    esperar(400).await;
+
     // Con el teclado: F4 lleva a «Distribución», dos Tab a «Mover a…» de Kimi, el primero de los que investigan. Al
     // elegir, el foco sigue al proveedor a su lugar nuevo.
     ui.invoke_enfocar(SharedString::from("inicio"));
@@ -823,6 +837,14 @@ async fn fase3(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     );
     let empezo = empezar_y_confirmar(i).await;
     a.anotar(empezo, "y desde ahí se empieza", &ui.get_seccion());
+    // RON-023: las páginas sin dónde escribir se avisan todas juntas, antes de pegar.
+    let aviso = || ui.get_resultado().contains("dónde escribir");
+    hasta(60, aviso).await;
+    a.anotar(
+        aviso(),
+        "al empezar se dice en qué páginas falta la sesión",
+        &ui.get_resultado(),
+    );
     // PART-059 (AC5): la fase 2 arrastró Gemini debajo de ChatGPT; el orden vale al reabrir.
     let mut en_su_orden = sin_grok();
     en_su_orden.swap(0, 1);

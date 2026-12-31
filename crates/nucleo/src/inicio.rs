@@ -30,6 +30,8 @@ pub const CONFIRMAR_BOTON: &str = "Sí, empezar";
 pub const CONFIRMAR_VOLVER: &str = "Volver";
 pub const VOLVER_A_LOS_PUESTOS: &str = "Volver a los puestos";
 pub const EMPEZAR_OTRA: &str = "Empezar otra ronda";
+pub const EN_ACCION: &str =
+    "La app está terminando una acción de esta ronda. Espera a que termine.";
 pub const RONDA_SIN_TERMINAR: &str = "Solo antes de pegar la pregunta o con el informe ya armado. Si no vas a terminarla, abandónala.";
 pub const GUARDAR_TITULO: &str = "Guardar esta distribución";
 pub const GUARDAR_TEXTO: &str =
@@ -468,6 +470,21 @@ impl Reparto {
             v.push(format!(
                 "Sin skills: {} {verbo} sin tu skill research-protocol.",
                 en_lista(&sin)
+            ));
+        }
+        let mut en_puestos: Vec<String> = Vec::new();
+        for id in [Grupo::Integra, Grupo::Verifican, Grupo::Redacta]
+            .into_iter()
+            .flat_map(|g| self.en(g, &[]))
+        {
+            if datos::skills(specs, &id) == Some(false) && !en_puestos.contains(&id) {
+                en_puestos.push(id);
+            }
+        }
+        if !en_puestos.is_empty() {
+            v.push(format!(
+                "Sin skills en los demás puestos: {}.",
+                en_lista(&en_puestos)
             ));
         }
         for id in de(&|id| chatcog::specs::max_file_bytes(specs, id).is_some()) {
@@ -937,6 +954,7 @@ mod pruebas {
              Sesiones: 2 iniciadas; sin iniciar: Muse; 9 sin comprobar.\n\
              \n\
              Sin skills: Consensus investigará sin tu skill research-protocol.\n\
+             Sin skills en los demás puestos: Qwen, DeepSeek, Perplexity y GLM.\n\
              \n\
              Los puestos quedan fijos en esta ronda. Todavía no se envía nada."
         );
@@ -945,6 +963,7 @@ mod pruebas {
             x.avisos(&datos::SPECS_JSON),
             [
                 "Sin skills: DeepSeek y Consensus investigarán sin tu skill research-protocol.",
+                "Sin skills en los demás puestos: Qwen, Perplexity y GLM.",
                 "DeepSeek lee archivos de hasta 90 KB: las respuestas que debe revisar pueden no caber.",
             ]
         );

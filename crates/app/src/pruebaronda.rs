@@ -1402,10 +1402,24 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     // Con los mismos puestos, la ronda siguiente sigue en las mismas páginas.
     let paginas = || -> Vec<_> { POOL.iter().filter_map(|id| i.panel_de(id)).collect() };
     let habia = paginas();
+    // Las navegaciones de una ronda no pasan a la siguiente, o su primera captura diría una continuidad falsa.
+    let navegaciones = || {
+        let r = i.ronda.borrow().clone();
+        r.map(|r| r.navegaciones.borrow().len())
+    };
+    if let Some(r) = i.ronda.borrow().as_ref() {
+        r.navegaciones.borrow_mut().insert("chatgpt".into(), 0);
+    }
     let abiertos = empezar_con(i, &POOL, &TRES_VERIFICADORES).await;
     let hay = paginas();
     a.anotar(
+        navegaciones() == Some(0),
+        "la ronda siguiente no hereda las navegaciones de la anterior",
+        &format!("{:?}", navegaciones()),
+    );
+    a.anotar(
         abiertos
+            && habia.len() == POOL.len()
             && hay.len() == POOL.len()
             && hay.iter().zip(&habia).all(|(x, y)| Rc::ptr_eq(x, y)),
         "empezar otra ronda con los mismos puestos no vuelve a abrir las páginas",
@@ -1414,6 +1428,22 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
             habia.len(),
             hay.len()
         ),
+    );
+
+    // RON-023: mientras se pega, la ronda está por abrirse con estos puestos: no se vuelve a ellos.
+    let ocupar = |si: bool| {
+        if let Some(r) = i.ronda.borrow().as_ref() {
+            r.ocupado.set(si);
+        }
+    };
+    ocupar(true);
+    let pegando = motivo_en_ronda(i, nucleo::inicio::VOLVER_A_LOS_PUESTOS);
+    ocupar(false);
+    let libre = motivo_en_ronda(i, nucleo::inicio::VOLVER_A_LOS_PUESTOS);
+    a.anotar(
+        pegando.as_deref() == Some(nucleo::inicio::EN_ACCION) && libre.as_deref() == Some(""),
+        "mientras se pega la pregunta no se puede volver a los puestos",
+        &format!("pegando {pegando:?}; después {libre:?}"),
     );
 
     // OPE-021: con una pregunta con la que la revisión de pares no va a caber en Consensus, el aviso se abre aunque

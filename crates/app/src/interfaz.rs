@@ -92,10 +92,10 @@ pub struct Ronda {
     pub(crate) web: Gateway,
     pub visible: RefCell<Option<String>>,
     /// Las navegaciones de cada panel en la última captura: la continuidad de hilo (PantallaRonda.Contexto).
-    navegaciones: RefCell<HashMap<String, u64>>,
+    pub navegaciones: RefCell<HashMap<String, u64>>,
     /// «No volver a avisar en esta sesión» del aviso de capacidades.
     aviso_omitido: Cell<bool>,
-    ocupado: Cell<bool>,
+    pub ocupado: Cell<bool>,
     /// RON-023: si ya se pidió abrir sus páginas; en la pantalla de inicio no hay ninguna.
     paginas_pedidas: Cell<bool>,
     /// D27, A2: las caídas del renderer de cada panel que la persona ya vio; las nuevas se avisan en la cabecera.
@@ -1102,8 +1102,11 @@ impl Interfaz {
             self.armar_historial();
         }
         // El riel, el cajón y las teclas van a «Ronda»: sin una empezada, es la pantalla de inicio.
-        if seccion == "ronda" && !self.empezada.get() {
-            return self.ui.invoke_ir(texto("inicio"));
+        // Se cambia aquí: Slint no vuelve a llamar a esta función desde sí misma.
+        let sin_empezar = seccion == "ronda" && !self.empezada.get();
+        let seccion = if sin_empezar { "inicio" } else { seccion };
+        if sin_empezar {
+            self.ui.set_seccion(texto(seccion));
         }
         if seccion == "inicio" {
             self.mostrar_inicio();
@@ -1504,19 +1507,32 @@ impl Interfaz {
     fn avisar_sin_sesion(&self, r: &Rc<Ronda>) {
         let (yo, r) = (self.yo(), r.clone());
         let _ = slint::spawn_local(async move {
+            // Todas a la vez: de a una, siete sin sesión tardarían más de un minuto y el aviso llegaría tarde.
+            let tareas: Vec<_> = r
+                .investigadores
+                .iter()
+                .filter_map(|id| {
+                    let (r, id) = (r.clone(), id.clone());
+                    slint::spawn_local(async move {
+                        let espera = Duration::from_millis(ajustes::ESPERA_COMPOSITOR_MS);
+                        let sesion = r.web.signed_in(&id, espera).await;
+                        (id, sesion)
+                    })
+                    .ok()
+                })
+                .collect();
             let mut faltan = Vec::new();
-            for id in &r.investigadores {
-                let espera = Duration::from_millis(ajustes::ESPERA_COMPOSITOR_MS);
-                let Ok(sesion) = r.web.signed_in(id, espera).await else {
+            for tarea in tareas {
+                let (id, Ok(sesion)) = tarea.await else {
                     continue;
                 };
                 let Some(x) = yo.upgrade() else { return };
                 x.estado_cuenta(
-                    id,
+                    &id,
                     ajustes::texto_de_sesion(if sesion { "con-sesion" } else { "sin-sesion" }),
                 );
                 if !sesion {
-                    faltan.push(id.clone());
+                    faltan.push(id);
                 }
             }
             let Some(x) = yo.upgrade() else { return };
@@ -1607,6 +1623,10 @@ impl Interfaz {
             })
             .await
             .and_then(|v| v.map_err(|e| e.to_string()))?;
+        if otra {
+            // La primera captura de una ronda no tiene con qué comparar su continuidad.
+            r.navegaciones.borrow_mut().clear();
+        }
         if investigadores == r.investigadores && roles == *r.roles.borrow() {
             return Ok(());
         }
@@ -4790,6 +4810,7 @@ impl Interfaz {
         let vista = r.vista.borrow();
         let grupo = "Ronda".to_string();
         let sin_ronda = vista.sin_ronda;
+        let ocupado = r.ocupado.get();
         let ocultar = !r.roles_mostrados.borrow().is_empty() && !r.investigadores_cerrados.get();
         let recapturar = |rol: &'static str| -> AccionMenu {
             Rc::new(move |x: &Rc<Interfaz>| {
@@ -4905,7 +4926,12 @@ impl Interfaz {
                     inicio::EMPEZAR_OTRA
                 }
                 .into(),
-                (!sin_ronda && !vista.cerrada).then(|| inicio::RONDA_SIN_TERMINAR.to_string()),
+                // Mientras se pega o se captura, la ronda se abre al terminar: con los puestos de antes.
+                if ocupado {
+                    Some(inicio::EN_ACCION.to_string())
+                } else {
+                    (!sin_ronda && !vista.cerrada).then(|| inicio::RONDA_SIN_TERMINAR.to_string())
+                },
                 Rc::new(|x: &Rc<Interfaz>| x.volver_al_inicio("")),
             ),
             (
