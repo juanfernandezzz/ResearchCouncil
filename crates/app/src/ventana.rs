@@ -151,7 +151,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
             border-radius: 4px;
             border-width: Enfasis.borde;
             border-color: Enfasis.color-borde;
-            background: b.pressed ? Enfasis.fondo.with-alpha(0.8) : Enfasis.fondo;
+            background: b.pressed ? Enfasis.fondo.with-alpha(0.8) : zona.has-hover ? Enfasis.fondo.with-alpha(0.9) : Enfasis.fondo;
             Text { text: root.text; color: Enfasis.texto; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
         }
         if root.despliega : Path {
@@ -464,7 +464,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                 alignment: center;
                 horizontal-stretch: 1;
                 Text { text: fila.nombre; font-weight: 600; overflow: elide; color: Palette.foreground; accessible-role: none; }
-                Detalle { text: fila.estado; wrap: no-wrap; overflow: elide; accessible-role: none; }
+                Text { text: fila.estado; overflow: elide; color: Tono.secundario; font-size: 0.93rem; accessible-role: none; }
             }
         }
         Anillo { foco: fs.has-focus; }
@@ -502,7 +502,8 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                     if root.skills == "" : Text { text: "?"; font-weight: 700; color: root.tinta; accessible-role: none; }
                 }
             }
-            Detalle { text: root.marca; wrap: no-wrap; vertical-alignment: center; color: root.tinta; accessible-role: none; }
+            // Un Text directo: en una instancia de Detalle, `accessible-role: none` no quita el nodo y el lector lo lee igual.
+            Text { text: root.marca; vertical-alignment: center; color: root.tinta; font-size: 0.93rem; accessible-role: none; }
         }
     }
 
@@ -1052,9 +1053,12 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                         VerticalLayout {
                                             alignment: start;
                                             Rectangle {
-                                                width: 20px; height: 20px; border-radius: 10px;
-                                                border-width: 2px; border-color: Enfasis.marca;
-                                                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Enfasis.marca; }
+                                                width: 20px; height: 20px;
+                                                Path {
+                                                    width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
+                                                    stroke: Enfasis.marca; stroke-width: 2px;
+                                                    commands: "M 2 8.5 L 6.5 13 L 14.5 4";
+                                                }
                                             }
                                         }
                                         VerticalLayout {
@@ -1071,7 +1075,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                         spacing: 8px;
                                         if root.ancha : TituloBloque { text: "Quién hace qué"; vertical-alignment: center; horizontal-stretch: 1; }
                                         // Un nombre largo no cabe en la clase compacta: lo dice el lector y su menú.
-                                        distribucion-boton := Boton { despliega: true; text: root.compacta && root.distribucion.character-count > 14 ? "Distribución…" : "Distribución: " + root.distribucion; etiqueta: "Distribución: " + root.distribucion + ". Elegir otra o borrar"; clicked => { root.menu-desde(self.absolute-position, self.height, "distribucion"); } }
+                                        distribucion-boton := Boton { despliega: true; text: root.compacta && (root.distribucion.character-count > 14 || root.ancho-visto < 400px) ? "Distribución…" : "Distribución: " + root.distribucion; etiqueta: "Distribución: " + root.distribucion + ". Elegir otra o borrar"; clicked => { root.menu-desde(self.absolute-position, self.height, "distribucion"); } }
                                         Boton { text: "Guardar como…"; etiqueta: "Guardar esta distribución como…"; clicked => { root.guardar-distribucion(); } }
                                         if !root.ancha : Rectangle { horizontal-stretch: 1; }
                                     }
@@ -1763,7 +1767,7 @@ mod pruebas {
             .split("#[cfg(test)]")
             .next()
             .unwrap();
-        let (mut en_global, mut malas, mut letras) = (false, Vec::new(), 0);
+        let (mut en_global, mut malas, mut letras) = (false, Vec::new(), Vec::new());
         for (n, l) in fuente.lines().enumerate() {
             let t = l.trim_start().split("// ").next().unwrap_or("");
             if t.starts_with("global ") {
@@ -1773,17 +1777,22 @@ mod pruebas {
             }
             let color = t.split('#').skip(1).any(|r| {
                 let hex = r.chars().take_while(char::is_ascii_hexdigit).count();
-                hex == 6 || hex == 8
-            });
+                matches!(hex, 3 | 4 | 6 | 8)
+            }) || ["rgb(", "rgba(", "hsv(", "oklch(", "Colors."]
+                .iter()
+                .any(|p| t.contains(p));
             if color && !en_global {
                 malas.push(format!("{}: {t}", n + 1));
             }
-            letras += usize::from(t.contains("font-size:"));
+            if let Some((_, r)) = t.split_once("font-size:") {
+                letras.push(r.split(';').next().unwrap_or("").trim());
+            }
         }
         assert!(malas.is_empty(), "colores sueltos:\n{}", malas.join("\n"));
         assert_eq!(
-            letras, 3,
-            "los tamaños son TituloPagina, TituloBloque y Detalle; el cuerpo es el de la ventana"
+            letras,
+            ["0.93rem", "1.4rem", "1.15rem", "0.93rem", "0.93rem"],
+            "los tamaños son Detalle, TituloPagina, TituloBloque y los dos textos mudos de las filas; el cuerpo es el de la ventana"
         );
     }
 }

@@ -7,6 +7,7 @@ Las cumplen todas las pantallas y los menús. Viven en `crates/app/src/ventana.r
 1. **Primero el contenido.** El nombre de un proveedor pesa más que los botones que lo acompañan.
 2. **Una sola acción principal por pantalla,** la única en cian lleno.
 3. **Lo que no se puede pulsar no parece un control.** Una marca es una ficha, nunca una casilla.
+   Un texto que su fila ya dice es un `Text` directo con `accessible-role: none`: el lector no lo repite.
 4. **Nada se dice solo con color:** va con forma y palabra.
 5. **Lo que se ve igual hace lo mismo** en todas las pantallas.
 
@@ -40,15 +41,15 @@ Los párrafos no pasan de 760 px de ancho; la pantalla de inicio, de 1120.
 
 ## Espacio
 
-4, 8, 12, 16 y 24 px. 4 entre un texto y su ayuda; 8 entre botones; 12 entre cajas; 16 entre partes y en el margen de una página; 24 dentro de un diálogo. Esquinas: 8 px en cajas, menús y diálogos; 6 en filas; 4 en botones y campos.
+4, 8, 12, 16 y 24 px. 2 a 4 entre un texto y su ayuda; 8 entre botones; 12 entre cajas; 16 entre partes y en el margen de una página; 24 dentro de un diálogo. Esquinas: 8 px en cajas, menús y diálogos; 6 en filas y en botones `discreto`; 4 en los demás botones y en los campos.
 
 ## Botones (`Boton`)
 
-Todos miden 48 px de alto o más.
+Todos miden 48 px de alto o más, salvo el de la barra de avisos, que mide 36 para no ensancharla.
 
 - `primario`: cian lleno. Uno por pantalla o diálogo.
-- Normal: con caja y borde. Las demás acciones sueltas.
-- `discreto`: sin caja. Lo que se repite en cada fila, los renglones de un menú y las secciones del riel.
+- Normal: con caja y borde. Las demás acciones sueltas, y la acción de una fila cuando es a lo que se entra («Entrar», «Abrir el informe»).
+- `discreto`: sin caja. Lo que se repite en cada fila y lleva una punta o un asa que lo señala, los renglones de un menú y las secciones del riel.
 - `despliega`: una punta hacia abajo en todo lo que abre un menú.
 - `a-la-izquierda`: en una lista el texto empieza siempre en el mismo borde.
 - `actual`: la sección a la vista, con el mismo aspecto que el panel elegido.
@@ -64,7 +65,7 @@ Estados: puntero encima, un plano más oscuro; pulsado, otro más; foco, borde d
 - **Diálogo:** título, texto, la acción principal y «Volver» o «Cancelar».
 - **Vacío:** dice qué se puede poner ahí.
 - **Acción principal de una página que se desplaza:** justo debajo del contenido, y al pie de la ventana si no cabe todo.
-- **Iconos:** dibujados con trazo de 1,5 px en 16 px. Nunca un emoji ni un signo de texto.
+- **Iconos:** dibujados con trazo de 1,5 a 2 px en 16 px. Nunca un emoji. «‹» y «›» son los únicos signos en un botón; solos, llevan su nombre para el lector.
 - **Movimiento:** ninguno que no informe un cambio.
 
 ## Cómo se comprueba

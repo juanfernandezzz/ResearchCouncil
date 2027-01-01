@@ -321,3 +321,10 @@ asa                   3,29      4,85       3
 ```
 
 Dibujada en Linux, en claro y en oscuro, a 1920, 1280, 700 y 400 px: el arrastre, el teclado, el menú, la confirmación y soltar fuera dan lo mismo que antes. Falta: la letra de Windows y las pruebas de la app en el CI.
+
+Revisión independiente, dos fallas corregidas, con el árbol del lector en siete pantallas:
+
+```
+textos sueltos que la fila ya dice    antes 0    rediseño 28    corregido 0
+«Distribución» con texto al 200 %     la punta tapaba el nombre; ahora dice «Distribución…»
+```
