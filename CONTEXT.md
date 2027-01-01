@@ -7,15 +7,18 @@ Términos del dominio, con el sentido que tienen en el código y en la interfaz.
 - **Panel**: la página web real de un proveedor dentro de la app, con la sesión de Juan.
 - **Perfil**: donde se guardan las sesiones de los paneles. Cada app tiene el suyo.
 - **Ronda**: una investigación completa sobre una pregunta, desde la pregunta hasta el informe.
+- **Flujo**: qué etapas tiene una ronda. Hoy hay uno, Investigación completa. Cada ronda guarda el suyo.
 - **Etapa**: cada paso de una ronda.
+- **Puesto**: el lugar de integrador, de verificador o de redactor en una ronda. Si quien lo ocupa falla, otro lo toma: es un reemplazo, y queda en el registro y en el informe.
+- **Cierre**: el hecho que dice que una ronda terminó, con su informe o abandonada. Una ronda abandonada no se retoma.
 - **Investigador**: proveedor que responde la pregunta. De dos a siete, elegidos en Ajustes entre los de clase investigador.
-- **Operador**: proveedor que tiene un rol (integrador, verificador o redactor). Son los de clase operador; hoy, cinco. No es lo mismo que un investigador.
+- **Operador**: proveedor que tiene un rol (integrador, verificador o redactor). En Ajustes son los de clase operador; hoy, cinco. Dentro de una ronda, un investigador puede tomar además un puesto vacante.
 - **Rol**: la función de un operador: integrador, verificador o redactor.
 - **Revisión de pares**: etapa 3, en que los investigadores revisan las respuestas anonimizadas de los demás y registran hallazgos. En el código y en el registro, su clave es «revision-pares».
 - **Hallazgo**: lo que registra un investigador durante la revisión de pares, con su categoría y su código H##. Lleva un estado: VERIFICADO, REFUTADO, NO_VERIFICABLE o NO_REVISADO.
 - **Términos tapados**: los nombres de los investigadores de la ronda (proveedor, empresa y modelos, según datos/proveedores.json), que llegan como ▮▮▮ a quien revisa sus respuestas.
 - **Integrador**: proveedor que lee la tabla de hallazgos y escribe la lectura de conjunto. Es uno.
-- **Verificador**: proveedor que comprueba las fuentes de lo que conviene rescatar. Son dos, más un tercero opcional.
+- **Verificador**: proveedor que comprueba las fuentes de lo que conviene rescatar. Son dos, más un tercero opcional; si uno cae, la ronda puede seguir con los demás.
 - **Redactor**: proveedor que escribe la respuesta a la pregunta. Es uno.
 - **Esquema 7-1-3-1**: de dos a siete investigadores, elegidos en Ajustes, un integrador, dos o tres verificadores (el tercero es opcional) y un redactor.
 - **Envío**: mandar un texto en un panel. Solo ocurre cuando Juan pulsa «Enviar a todos» y confirma con «Sí», o a mano en la página.

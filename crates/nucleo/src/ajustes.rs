@@ -19,7 +19,10 @@ pub const ETIQUETAS_DE_ROL: [&str; 5] = [
 // AJU-002 y AJU-003.
 pub const GUARDADO_PRIMER_ARRANQUE: &str = "Guardado.";
 pub const GUARDADO: &str = "Guardado. Se aplica la próxima vez que abras ResearchCouncil.";
-pub const AVISO_REABRIR: &str = "Los cambios se aplican la próxima vez que abras ResearchCouncil.";
+/// RON-021: el consejo vale desde la próxima ronda, sin reabrir la app; GUARDADO queda para la apariencia.
+pub const CONSEJO_GUARDADO: &str = "Guardado. Se aplica desde la próxima ronda.";
+pub const AVISO_CONSEJO: &str =
+    "Los cambios se aplican desde la próxima ronda. Una ronda abierta sigue con su consejo.";
 
 // AJU-004.
 pub const BIENVENIDA: &str = "Antes de la primera ronda, elige tu consejo y entra a tu cuenta en cada proveedor. Después puedes cambiarlo en Ajustes.";
@@ -77,7 +80,7 @@ pub fn tras_guardar(primer_arranque: bool) -> (&'static str, u8) {
     if primer_arranque {
         (GUARDADO_PRIMER_ARRANQUE, 2)
     } else {
-        (GUARDADO, 0)
+        (CONSEJO_GUARDADO, 0)
     }
 }
 
@@ -407,10 +410,7 @@ mod pruebas {
         assert_eq!(tras_guardar(true), ("Guardado.", 2));
         assert_eq!(
             tras_guardar(false),
-            (
-                "Guardado. Se aplica la próxima vez que abras ResearchCouncil.",
-                0
-            )
+            ("Guardado. Se aplica desde la próxima ronda.", 0)
         );
         let _ = fs::remove_dir_all(&d);
     }

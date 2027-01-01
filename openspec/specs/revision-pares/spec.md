@@ -162,6 +162,13 @@ Propósito: armar para cada investigador del pool un cuerpo ciego con las respue
 - Prueba: automática — nucleo.
 - Plataforma: ambas
 
+### OPE-023 · El archivo que una página no lee entero (PART-083)
+- Qué hace: si el archivo de la revisión de pares pesa más que el «limiteArchivoBytes» de la página, la app no lo pega ahí, deja el panel «Con problema» y dice cuánto lee y cuánto pesa. Queda pegarla como texto o seguir sin ese investigador.
+- Condición y resultado observable: en DeepSeek, con 90.000 bytes pasa y con 90.001 no.
+- Fuente: el límite que ya se avisaba en los puestos (PART-022, R17) y no en la revisión de pares.
+- Prueba: automática — nucleo (el_archivo_que_la_pagina_no_lee_entero_se_avisa).
+- Plataforma: ambas
+
 ### INV-OPE-001 · El barajado nunca se recalcula distinto
 - Qué nunca pasa: una misma ronda produce dos órdenes o dos sellos distintos; si discrepan, no se escribe nada.
 - Fuente: motor/Runtime/Puerta.cs:496-521 ; motor/Runtime/Anonimizacion.cs:183-186

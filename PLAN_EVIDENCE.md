@@ -202,3 +202,56 @@ verde:           responder              main article .prose   2 nodos, texto "Ho
                  responder_en_parrafos  main article .prose   2 nodos, texto "uno\ndos"
                  los demás investigadores, con .respuesta: igual antes y después
 ```
+
+## PART-081, 082 y 083 · la base de los flujos (lote 6)
+
+2026-12-31, en la nube, sobre `ef18085`. Las pruebas de nucleo se corrieron con un usuario sin privilegios: como root fallan dos que también fallan en main.
+
+Rojo, las pruebas nuevas que solo usan lo que ya existía, sobre `ef18085`:
+
+```
+abandonada_no_vuelve_al_reabrir ... FAILED                     left: Some("…0003")   right: None
+el_historial_no_cambia_de_etapa_al_cambiar_el_consejo ... FAILED   left: "integracion"   right: "revision-pares"
+la_ronda_abierta_sigue_con_su_consejo_aunque_cambie_ajustes ... FAILED   left: (["claude", "deepseek"], …)   right: (["chatgpt", … siete], …)
+el_informe_y_la_revision_de_pares_dicen_cuantas_respuestas_hubo ... FAILED   sin «LAS 7 RESPUESTAS:»
+los_prompts_dicen_cuantas_respuestas_hay ... FAILED            «Siete sistemas leyeron» con seis revisiones
+test result: FAILED. 290 passed; 5 failed; 4 ignored
+```
+
+Rojo, lo que no existía (PART-082), quitando cada pieza del código nuevo:
+
+```
+el nuevo verificador no queda por pegar      reemplazar_a_un_verificador_no_toca_al_otro ... FAILED
+el prompt del integrador no se olvida        reemplazar_al_integrador_deja_su_prompt_por_pegar_… ... FAILED
+el informe no lo dice                        las dos anteriores ... FAILED
+sin los límites de cada página               quien_puede_entrar_en_cada_puesto ... FAILED
+```
+
+Verde:
+
+```
+nucleo        test result: ok. 301 passed; 0 failed; 4 ignored
+informe-pdf   test result: ok. 15 passed
+verificacion  test result: ok. 14 passed; 1 ignored
+```
+
+De la revisión independiente salieron cinco correcciones. La primera, con su prueba en rojo antes de corregir (`reemplazar_a_un_verificador_no_vuelve_a_pegar_en_el_otro`: el verificador que ya tenía el prompt daba «por-pegar») y en verde después. Con ella nucleo pasa 302. Las otras tres están en la interfaz y sin prueba propia: reemplazar mientras cargan las páginas de los puestos, aplicar otro consejo durante esa carga y no olvidar lo pegado en un investigador que toma un puesto. La quinta, `pruebainterfaz` en su fase 3, se vio en rojo en el CI:
+
+```
+FALLA el cambio se aplica al reabrir: filas [chatgpt,gemini,claude,grok,mistral,muse,kimi,qwen,deepseek]
+FALLA el orden arrastrado vale al reabrir: chatgpt,gemini,claude,grok,mistral,muse
+```
+
+La prueba esperaba la regla anterior. Ahora abandona la ronda y comprueba que el consejo se aplica en ese momento, sin reabrir.
+
+Las demás comprobaciones: `cargo fmt --check` sin diferencias; clippy de la app para Windows sin avisos; clippy de nucleo en Linux con un aviso anterior a este lote (`i64::from(tm.gmtoff)`, que el CI no ve); `check_names.pl`: 0 places with the former name.
+
+AC 6 de PART-081: buscar la última ronda y su paso, en release, mediana de 15, con copias de una conversación de 182 KB. Es una máquina de la nube, no la de Juan.
+
+| Conversaciones | `ef18085` | esta rama |
+|---|---|---|
+| 2 | 1,4 ms | 1,9 ms |
+| 11 | 5,7 ms | 1,9 ms |
+| 51 | 25,3 ms | 2,0 ms |
+
+Con dos conversaciones no hay ganancia: la diferencia, medio milisegundo, puede ser ruido.

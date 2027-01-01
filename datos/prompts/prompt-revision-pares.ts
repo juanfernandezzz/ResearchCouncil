@@ -27,7 +27,7 @@ LA PREGUNTA ORIGINAL FUE:
 {{PREGUNTA}}
 ===== fin de la pregunta =====
 
-LAS SEIS RESPUESTAS:
+LAS {{N}} RESPUESTAS:
 
 {{CUERPO}}
 

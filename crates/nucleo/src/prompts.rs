@@ -152,9 +152,16 @@ pub fn tabla_de(hallazgos: &[HallazgoParaIntegrador]) -> Text {
     unir(&filas, "\n")
 }
 
-/// INT-003: {{PREGUNTA}} y {{HALLAZGOS}} en la plantilla del integrador.
-pub fn armar_prompt_integrador(pregunta: &Text) -> Text {
-    armar(datos::PROMPT_INTEGRADOR, &[("{{PREGUNTA}}", pregunta)])
+/// INT-003: la pregunta, cuántos investigadores entregaron su revisión y cuántas respuestas hay, en la plantilla.
+pub fn armar_prompt_integrador(pregunta: &Text, leyeron: usize, respuestas: usize) -> Text {
+    armar(
+        datos::PROMPT_INTEGRADOR,
+        &[
+            ("{{PREGUNTA}}", pregunta),
+            ("{{LEYERON}}", &leyeron.to_string().into()),
+            ("{{N}}", &respuestas.to_string().into()),
+        ],
+    )
 }
 
 /// PART-022, B4: la tabla de hallazgos, que el integrador lee en un archivo adjunto (las marcas las intercala quien llama).
@@ -191,9 +198,15 @@ pub fn armar_prompt_verificador(
     )
 }
 
-/// RED-004: {{PREGUNTA}} en la plantilla del redactor.
-pub fn armar_prompt_redactor(pregunta: &Text) -> Text {
-    armar(datos::PROMPT_REDACTOR, &[("{{PREGUNTA}}", pregunta)])
+/// RED-004: la pregunta y cuántas respuestas hay, en la plantilla del redactor.
+pub fn armar_prompt_redactor(pregunta: &Text, respuestas: usize) -> Text {
+    armar(
+        datos::PROMPT_REDACTOR,
+        &[
+            ("{{PREGUNTA}}", pregunta),
+            ("{{N}}", &respuestas.to_string().into()),
+        ],
+    )
 }
 
 /// INT-001 (armar-tabla-hallazgos.ts): H## es el orden de persistencia, nunca barajado; O## es el
@@ -735,8 +748,11 @@ mod pruebas {
         let rescate = texto_de(&dato("rescate-con-marcadores")).clone();
         let hallazgos = hallazgos_integrador();
         let _ = hallazgos;
-        assert!(contiene(&armar_prompt_integrador(&pregunta), &pregunta));
-        assert!(contiene(&armar_prompt_redactor(&pregunta), &pregunta));
+        assert!(contiene(
+            &armar_prompt_integrador(&pregunta, 7, 7),
+            &pregunta
+        ));
+        assert!(contiene(&armar_prompt_redactor(&pregunta, 7), &pregunta));
         let verificador = armar_prompt_verificador(&pregunta, &rescate, &[]);
         assert!(contiene(&verificador, &pregunta));
         assert!(contiene(&verificador, &rescate));

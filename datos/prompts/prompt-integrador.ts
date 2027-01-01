@@ -30,7 +30,7 @@ export interface HallazgoParaIntegrador {
 
 const PLANTILLA = `Vas a leer una tabla de hallazgos y escribir un informe.
 
-Siete sistemas leyeron un mismo conjunto de respuestas y registraron lo que observaron. La tabla de abajo reune todos esos registros. Tu tarea es leer esa tabla y escribir un informe de lo que muestra.
+{{LEYERON}} sistemas leyeron un mismo conjunto de respuestas y registraron lo que observaron. La tabla de abajo reune todos esos registros. Tu tarea es leer esa tabla y escribir un informe de lo que muestra.
 
 LA PREGUNTA QUE ORIGINO TODO ESTO FUE:
 
@@ -110,7 +110,7 @@ No busques informacion. No uses lo que sabes del tema por fuera de la tabla. Tra
 
 No decidas quien tiene razon. Tu informe describe como se relacionan los registros, no cual es correcto.
 
-No trates de averiguar que sistema produjo cada respuesta. Los identificadores P1 a P7 y I1 a I7 son arbitrarios y cambian en cada ronda.`;
+No trates de averiguar que sistema produjo cada respuesta. Los identificadores P1 a P{{N}} y I1 a I{{N}} son arbitrarios y cambian en cada ronda.`;
 
 function filaDe(h: HallazgoParaIntegrador): string {
   const etiquetas = h.etiquetas.length === 0 ? "—" : h.etiquetas.join(",");
@@ -127,10 +127,12 @@ export function tablaDe(hallazgos: readonly HallazgoParaIntegrador[]): string {
  * `hallazgos` son datos, nunca se interpretan como patrón de reemplazo
  * (ver cabecera del archivo).
  */
-export function armarPromptIntegrador(pregunta: string, hallazgos: readonly HallazgoParaIntegrador[]): string {
+export function armarPromptIntegrador(pregunta: string, hallazgos: readonly HallazgoParaIntegrador[], leyeron: number, respuestas: number): string {
   // UNA SOLA pasada, mismo motivo que en `prompt-revision-pares.ts`.
   const tabla = tablaDe(hallazgos);
-  return PLANTILLA.split("{{PREGUNTA}}")
+  return PLANTILLA.split("{{LEYERON}}").join(String(leyeron))
+    .split("{{N}}").join(String(respuestas))
+    .split("{{PREGUNTA}}")
     .map((parte) => parte.split("{{HALLAZGOS}}").join(tabla))
     .join(pregunta);
 }

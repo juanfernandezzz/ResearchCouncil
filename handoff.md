@@ -41,3 +41,12 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - Como root fallan dos pruebas de nucleo que también fallan en main: root escribe en archivos de solo lectura. Con otro usuario pasan las 290.
 - crates/app se revisa de tipos y con clippy desde Linux con `--target x86_64-pc-windows-msvc`, con los encabezados simulados del «truco de tipos» (ESTADO.md, en los archivos del proyecto de Claude). pruebaronda y pruebainterfaz corren solo en el CI, y dejan su salida en los artefactos `salidas-interfaz` y `salidas-release`.
 - clippy con el destino Linux marca un aviso anterior a este lote en crates/nucleo/src/puerta.rs (`i64::from(tm.gmtoff)`). El CI no lo ve porque corre en Windows.
+
+# Lote 6 · la base de los flujos (2026-12-31)
+
+- Rama `claude/project-thread-3j6wh6`, con PART-081, 082 y 083. No se fusiona antes que los PR 6 y 7. Después se pone al día con main; el PR 8 toca puerta.rs, ajustes.rs, interfaz.rs y pruebaronda.rs en otras partes.
+- El consejo de una ronda está en su hecho `ronda`, más sus `reemplazo` en orden; sin esos campos, en Ajustes. La Puerta es la dueña y la interfaz se lo pide con `consejo()` y `usar_consejo()`. No leer seleccion-proveedores.json para saber quién trabaja en una ronda abierta. ADR-0016.
+- `Ronda.roles` de la interfaz es un RefCell: cambia con un reemplazo. `Ronda` se arma de nuevo, sobre el mismo núcleo, cuando se aplica otro consejo: después de un `await`, `es_la_ronda` dice si la que se tenía sigue en la ventana.
+- Un investigador puede tener además un puesto: la lista tiene dos filas con el mismo id y muestra una.
+- Sigue la parte 2: la pantalla de inicio (propuestas/flujos-de-trabajo.md, sección 10, en los archivos del proyecto). Ahí se decide qué se ve al abrir la app después de una ronda con su informe: hoy se sigue mostrando esa ronda.
+- Falta probar un reemplazo con las páginas reales.
