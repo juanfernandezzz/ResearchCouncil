@@ -13,3 +13,4 @@ Una casilla por parte. Cada una se marca cuando su evidencia está en PLAN_EVIDE
 - [ ] PART-084 · Las reglas de la pantalla de inicio viven en el núcleo: quién puede tener cada lugar, qué pasa al mover a alguien y las distribuciones con nombre. Plan: plans/PART84_PLAN.ai.md
 - [ ] PART-085 · La app muestra en una pantalla quién hace qué, y se cambia arrastrando o con el teclado. Plan: plans/PART85_PLAN.ai.md
 - [ ] PART-086 · Una ronda empieza cuando la persona confirma el resumen, y sin una en curso no se abre ninguna página. Plan: plans/PART86_PLAN.ai.md
+- [ ] PART-087 · Las pantallas, los menús y los botones siguen unas reglas visuales escritas, y la pantalla de inicio se rehace con ellas. Plan: plans/PART87_PLAN.ai.md

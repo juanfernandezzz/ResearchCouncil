@@ -51,4 +51,5 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - Las reglas están en crates/nucleo/src/inicio.rs. La ventana solo dibuja: una regla nueva va ahí, con su prueba.
 - La ventana se puede dibujar y manejar en Linux sin Windows: lotes/parte-2/banco-de-pantalla.rs, en los archivos del proyecto. Sirve para el arrastre, el foco y el ancho; no para las páginas ni para la letra de Windows.
 - pruebaronda empieza cada ronda con `empezar_con`, por el camino de la persona. Sus roles (DeepSeek integra y redacta) hoy no se podrían elegir con el ratón: entran con `poner_reparto`.
+- Las reglas visuales están en DESIGN.md (PART-087): toda pantalla o menú nuevo usa sus componentes, y una prueba de ventana.rs falla con un color o un tamaño suelto.
 - Sigue la parte 3, Contraste: su tarjeta y sus casillas van en esta pantalla.

@@ -297,3 +297,27 @@ soltar ChatGPT sobre el pie de una ventana de 1280x600    antes «ChatGPT verifi
 Los otros cinco salen de leer el código: volver a los puestos mientras se pega la pregunta, navegaciones heredadas de la ronda anterior, «Ronda» al arrancar sin armar la pantalla, el aviso de sesión de a una página, y la confirmación sin decir quién va sin skills en los demás puestos (este, con su prueba del núcleo). Los cuatro primeros están corregidos sin haberlos visto fallar.
 
 Falta, porque solo corre en Windows: `pruebainterfaz` y `pruebaronda` adaptadas a esta pantalla están compiladas y sin ejecutar. Hasta verlas en verde en el CI, las tres casillas siguen sin marcar. Tampoco se probó con las páginas reales.
+
+## PART-087 · las reglas visuales y el rediseño
+
+Rojo, con la ventana anterior (`ae5464a`) y la prueba nueva:
+
+```
+los_colores_y_los_tamanos_de_letra_salen_de_las_reglas ... FAILED     11 colores sueltos
+```
+
+Verde, con la ventana nueva: `test result: ok. 2 passed; 0 failed`.
+
+Contraste calculado, el menor de cada caso entre el fondo, una caja, el puntero encima y el arrastre:
+
+```
+                     claro    oscuro    mínimo
+texto secundario      5,23      5,53       4,5
+con skills            5,28      5,34       4,5
+sin skills            5,42      5,98       4,5
+borde de lo elegido   5,45      8,50       3
+foco del teclado      3,65      3,53       3
+asa                   3,29      4,85       3
+```
+
+Dibujada en Linux, en claro y en oscuro, a 1920, 1280, 700 y 400 px: el arrastre, el teclado, el menú, la confirmación y soltar fuera dan lo mismo que antes. Falta: la letra de Windows y las pruebas de la app en el CI.

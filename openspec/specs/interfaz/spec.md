@@ -188,6 +188,13 @@ Propósito: mostrar la ronda por etapas con el estado de cada panel, dar navegac
 - Prueba: automática — pruebainterfaz: arrastrar una fila, reabrir y comprobar el orden.
 - Plataforma: ambas
 
+### IFZ-027 · Las reglas visuales (PART-087)
+- Qué hace: todas las pantallas, menús y diálogos usan los colores, los cuatro tamaños de letra, los espacios y los botones de DESIGN.md. Hay una sola acción principal por pantalla; lo elegido se ve igual en el riel, en la lista de paneles y en el flujo; el azul es solo del foco; lo que abre un menú lleva una punta hacia abajo.
+- Condición y resultado observable: ningún color ni tamaño de letra de la ventana está escrito fuera de Tono, Enfasis y los componentes de texto; todo texto da 4,5:1 o más.
+- Fuente: pedido de Juan, 2027-01-01 («con el rigor de un experto y coherencia visual») ; DESIGN.md
+- Prueba: automática — ventana.rs (los_colores_y_los_tamanos_de_letra_salen_de_las_reglas) ; manual — fotos en claro y en oscuro.
+- Plataforma: ambas
+
 ## Invariantes
 
 ### INV-IFZ-001 · Una acción deshabilitada nunca queda sin motivo visible

@@ -240,7 +240,7 @@ async fn comprobar_el_inicio(a: &mut Anotador, i: &Rc<Interfaz>) {
         .set_size(slint::LogicalSize::new(1280.0, 1000.0));
     esperar(400).await;
     let (x, y, ancho) = (ui.get_grupos_x(), ui.get_grupos_y(), ui.get_grupos_ancho());
-    arrastrar(ui, (x + 60.0, y + 80.0), (x + ancho * 0.75, y + 60.0)).await;
+    arrastrar(ui, (x + 60.0, y + 80.0), (x + ancho * 0.75, y + 80.0)).await;
     let r = i.reparto.borrow().clone();
     a.anotar(
         r.integra == "chatgpt"
