@@ -21,6 +21,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// "yyyy-MM-ddTHH:mm:ss.fffZ" en UTC, como Puerta.Ahora.
@@ -191,6 +193,7 @@ pub struct Puerta {
     pool: Vec<String>,
     /// PART-036 (A6): las specs en uso (las del ejecutable o las de la carpeta de datos), para el informe.
     specs: String,
+    version: Option<String>,
     indice_ronda: i64,
     conversacion_actual: Option<String>,
     ronda_actual: Option<String>,
@@ -647,8 +650,9 @@ fn cadena_de(t: Option<&Text>) -> String {
         .unwrap_or_default()
 }
 
-/// Puerto PDF: imprime un Markdown a un PDF en la ruta dada; Err si no pudo (IPdf de la Unity).
-pub trait Pdf {
+/// Puerto PDF: imprime un Markdown a un PDF en la ruta dada; Err si no pudo (IPdf de la Unity). Se le piden varios a la
+/// vez, también en una misma carpeta.
+pub trait Pdf: Sync {
     fn generar(&self, markdown: &Text, ruta_pdf: &Path, titulo: &str) -> Result<(), String>;
 }
 
@@ -701,6 +705,44 @@ fn escribir_nuevo(ruta: &Path, texto: &Text) -> io::Result<()> {
         .write_all(texto.to_string_lossy().as_bytes())
 }
 
+/// Un documento de la carpeta del informe: el nombre de su archivo, su título y su Markdown.
+type Documento = (String, String, Text);
+
+/// Crea la subcarpeta y escribe el .md de cada documento; lo que falló con cada uno, en su orden.
+fn escribir_los_md(dir: &Path, documentos: &[Documento]) -> io::Result<Vec<io::Result<()>>> {
+    fs::create_dir_all(dir)?;
+    Ok(documentos
+        .iter()
+        .map(|(archivo, _, markdown)| escribir_nuevo(&dir.join(format!("{archivo}.md")), markdown))
+        .collect())
+}
+
+/// PART-079: los PDF de `pedidos` (ruta, Markdown y título), a la vez, con tantos hilos como núcleos; los resultados,
+/// en el orden de los pedidos.
+fn armar_los_pdf(pdf: &dyn Pdf, pedidos: &[(PathBuf, &Text, &str)]) -> Vec<Result<(), String>> {
+    let nucleos = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let siguiente = AtomicUsize::new(0);
+    let resultados: Vec<OnceLock<Result<(), String>>> =
+        pedidos.iter().map(|_| OnceLock::new()).collect();
+    std::thread::scope(|s| {
+        for _ in 0..nucleos.min(pedidos.len()) {
+            s.spawn(|| {
+                loop {
+                    let i = siguiente.fetch_add(1, Ordering::Relaxed);
+                    let Some((ruta, markdown, titulo)) = pedidos.get(i) else {
+                        break;
+                    };
+                    let _ = resultados[i].set(pdf.generar(markdown, ruta, titulo));
+                }
+            });
+        }
+    });
+    resultados
+        .into_iter()
+        .map(|r| r.into_inner().unwrap_or_else(|| Err("no se armó".into())))
+        .collect()
+}
+
 /// EntregarCarpeta: la carpeta del informe. Una respuesta cuyo .md o PDF falla no se omite en
 /// silencio: las demás se escriben igual y un archivo FALTAN las nombra (INF-008 a INF-010).
 #[allow(clippy::too_many_arguments)]
@@ -708,14 +750,14 @@ fn entregar_carpeta(
     dir_informes: &Path,
     nombre_base: &str,
     texto_informe: &Text,
-    respuestas: &[(String, String, Text)],
+    respuestas: &[Documento],
     // PART-051 (CAP-017): cada archivo de los investigadores (su ruta en los datos) y su nombre en la subcarpeta.
     archivos: &[(Option<PathBuf>, String)],
     // PART-060 (INF-016): los del redactor, a la subcarpeta «redactor».
     redactor: &[(Option<PathBuf>, String)],
     // PART-037 (C4): la parte «investigación» fuera del informe no deja subcarpeta ni dice que faltan respuestas.
     con_respuestas: bool,
-    revisiones: &[(String, String, Text)],
+    revisiones: &[Documento],
     pdf: &dyn Pdf,
 ) -> io::Result<InformeArmado> {
     let carpeta_informe = dir_informes.join(nombre_base);
@@ -735,31 +777,50 @@ fn entregar_carpeta(
         &carpeta_informe.join(informe::SUBCARPETA_REDACTOR),
         redactor,
     );
-    let fallo_informe = pdf
-        .generar(
-            texto_informe,
-            &carpeta_informe.join(format!("{nombre_base}.pdf")),
-            &format!("{nombre_base} — ResearchCouncil"),
-        )
-        .err();
+    // Los .md primero: son el texto, y otro modelo los lee sin pasar por el PDF. Los PDF, después y a la vez.
+    let dir_respuestas = carpeta_informe.join(informe::SUBCARPETA_RESPUESTAS);
+    let dir_revisiones = carpeta_informe.join(informe::SUBCARPETA_REVISIONES);
+    let md_respuestas =
+        (!respuestas.is_empty()).then(|| escribir_los_md(&dir_respuestas, respuestas));
+    let md_revisiones =
+        (!revisiones.is_empty()).then(|| escribir_los_md(&dir_revisiones, revisiones));
+    let titulo_informe = format!("{nombre_base} — ResearchCouncil");
+    let mut pedidos = vec![(
+        carpeta_informe.join(format!("{nombre_base}.pdf")),
+        texto_informe,
+        titulo_informe.as_str(),
+    )];
+    for (md, dir, documentos) in [
+        (&md_respuestas, &dir_respuestas, respuestas),
+        (&md_revisiones, &dir_revisiones, revisiones),
+    ] {
+        // Sin su subcarpeta no hay dónde dejar los PDF.
+        if matches!(md, Some(Ok(_))) {
+            pedidos.extend(documentos.iter().map(|(archivo, titulo, markdown)| {
+                (
+                    dir.join(format!("{archivo}.pdf")),
+                    markdown,
+                    titulo.as_str(),
+                )
+            }));
+        }
+    }
+    let mut pdfs = armar_los_pdf(pdf, &pedidos).into_iter();
+    let fallo_informe = pdfs.next().and_then(Result::err);
 
     let mut faltantes: Vec<(String, String)> = Vec::new();
     let mut fallo_subcarpeta = None;
     let mut nota_escrita = false;
-    if !respuestas.is_empty() {
-        let dir = carpeta_informe.join(informe::SUBCARPETA_RESPUESTAS);
-        match fs::create_dir_all(&dir) {
+    if let Some(md) = md_respuestas {
+        match md {
             Err(e) => fallo_subcarpeta = Some(e.to_string()),
-            Ok(()) => {
-                for (archivo, titulo, markdown) in respuestas {
-                    // El .md primero: es el texto, y otro modelo lo lee sin pasar por el PDF.
-                    if let Err(e) = escribir_nuevo(&dir.join(format!("{archivo}.md")), markdown) {
+            Ok(md) => {
+                for (((archivo, _, _), md), pdf) in respuestas.iter().zip(md).zip(&mut pdfs) {
+                    if let Err(e) = md {
                         faltantes
                             .push((archivo.clone(), format!("no se pudo escribir el .md ({e})")));
                     }
-                    if let Err(e) =
-                        pdf.generar(markdown, &dir.join(format!("{archivo}.pdf")), titulo)
-                    {
+                    if let Err(e) = pdf {
                         faltantes
                             .push((archivo.clone(), format!("no se pudo generar el PDF ({e})")));
                     }
@@ -774,7 +835,8 @@ fn entregar_carpeta(
                     nota.push('\n');
                     // Si tampoco se puede escribir la nota, la cuenta igual va en el mensaje.
                     nota_escrita =
-                        escribir_nuevo(&dir.join(NOMBRE_FALTANTES), &nota.into()).is_ok();
+                        escribir_nuevo(&dir_respuestas.join(NOMBRE_FALTANTES), &nota.into())
+                            .is_ok();
                 }
             }
         }
@@ -848,9 +910,8 @@ fn entregar_carpeta(
     }
     // PART-037 (C4): las salidas de la etapa 3, en su subcarpeta, también en .md y en PDF.
     let mut revisiones_completas = true;
-    if !revisiones.is_empty() {
-        let dir = carpeta_informe.join(informe::SUBCARPETA_REVISIONES);
-        let dicho = match fs::create_dir_all(&dir) {
+    if let Some(md) = md_revisiones {
+        let dicho = match md {
             Err(e) => {
                 revisiones_completas = false;
                 format!(
@@ -859,15 +920,14 @@ fn entregar_carpeta(
                     informe::SUBCARPETA_REVISIONES
                 )
             }
-            Ok(()) => {
-                let mut faltan: Vec<String> = Vec::new();
-                for (archivo, titulo, markdown) in revisiones {
-                    let md = escribir_nuevo(&dir.join(format!("{archivo}.md")), markdown);
-                    let pdf_ok = pdf.generar(markdown, &dir.join(format!("{archivo}.pdf")), titulo);
-                    if md.is_err() || pdf_ok.is_err() {
-                        faltan.push(archivo.clone());
-                    }
-                }
+            Ok(md) => {
+                let faltan: Vec<&str> = revisiones
+                    .iter()
+                    .zip(md)
+                    .zip(&mut pdfs)
+                    .filter(|((_, md), pdf)| md.is_err() || pdf.is_err())
+                    .map(|(((archivo, _, _), _), _)| archivo.as_str())
+                    .collect();
                 if faltan.is_empty() {
                     format!(
                         "{} revisiones de pares, cada una en .md y en PDF.",
@@ -986,6 +1046,26 @@ fn informe_vigente(leido: &RegistroLeido, ronda: &Hecho) -> io::Result<Text> {
     )
 }
 
+/// La fuente de una condición que dijo la persona y la app no comprobó.
+const FUENTE_DECLARADA: &str = "declarado";
+
+/// PART-033 (B2) y CAP-020: lo que una captura sin error vio en un panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AvisoCaptura {
+    pub proveedor: String,
+    /// Mensajes de la persona en la conversación, si la página los deja contar.
+    pub mensajes: Option<i64>,
+    pub enlace: bool,
+    /// La página seguía escribiendo la respuesta al leerla.
+    pub escribiendo: bool,
+}
+
+impl AvisoCaptura {
+    pub fn hay_que_avisar(&self) -> bool {
+        self.mensajes.is_some_and(|n| n > 1) || self.enlace || self.escribiendo
+    }
+}
+
 impl Puerta {
     /// `pool` es el de investigadores en su orden fijo, de donde salen los P#.
     pub fn new(
@@ -1004,6 +1084,7 @@ impl Puerta {
             roles,
             pool,
             specs: datos::SPECS_JSON.to_string(),
+            version: None,
             indice_ronda: 0,
             conversacion_actual: None,
             ronda_actual: None,
@@ -2243,14 +2324,26 @@ impl Puerta {
         let pool = self.pool_de_la_ronda()?;
         let (leido, ronda, pregunta, tabla) = self.tabla_de_ronda(&strs(&pool), "integrador")?;
         let token = (self.nuevo_id)();
-        let (mut unidades, marcas) = revision_pares::marcas_intercaladas(
-            &prompts::armar_archivo_integrador(&tabla.para_prompt).to_utf16(),
-            &token,
-            INTERVALO_MARCA,
-        );
         let marca_fin = format!("[[CC-MARCA-FIN-{token}]]");
-        unidades.extend(format!("\n{marca_fin}\n").encode_utf16());
-        let archivo = Text::from_utf16(&unidades);
+        let con_marcas = |cuerpo: &Text| {
+            let (mut unidades, marcas) =
+                revision_pares::marcas_intercaladas(&cuerpo.to_utf16(), &token, INTERVALO_MARCA);
+            unidades.extend(format!("\n{marca_fin}\n").encode_utf16());
+            (Text::from_utf16(&unidades), marcas)
+        };
+        let tabla = prompts::armar_archivo_integrador(&tabla.para_prompt);
+        let (mut archivo, mut marcas) = con_marcas(&tabla);
+        let mut aviso = None;
+        // INT-011: la lista de fuentes va tras la tabla solo si el archivo entero cabe en la página del integrador.
+        if let Some(fuentes) = self.fuentes_de_la_ronda(&leido, &ronda, &strs(&pool)) {
+            let con_lista = con_marcas(&concatenar(&[&tabla, &"\n\n".into(), &fuentes]));
+            let techo = chatcog::specs::max_file_bytes(&self.specs, &self.roles.integrador);
+            if techo.is_none_or(|t| con_lista.0.as_bytes().len() <= t) {
+                (archivo, marcas) = con_lista;
+            } else {
+                aviso = Some("El archivo va sin la lista de fuentes de cada respuesta: con ella no cabía en la página del integrador.".to_string());
+            }
+        }
         let nombre = format!(
             "integrador-{}-{}.txt",
             self.sello_de_archivo(),
@@ -2274,8 +2367,42 @@ impl Puerta {
             marca_primera: marcas.first().cloned().unwrap_or_else(|| marca_fin.clone()),
             marca_ultima: marca_fin,
             sello_verificaciones: Vec::new(),
-            aviso: None,
+            aviso,
         })
+    }
+
+    /// INT-011: la lista de fuentes con la última respuesta de cada uno y sus P. None si ninguna trae enlaces.
+    fn fuentes_de_la_ronda(
+        &self,
+        leido: &RegistroLeido,
+        ronda: &Hecho,
+        pool: &[&str],
+    ) -> Option<Text> {
+        let id = ronda.texto("id").cloned().unwrap_or_default();
+        let mut ultimas: HashMap<&str, &Text> = HashMap::new();
+        for r in leido.hechos.iter().filter(|h| es_de(h, "respuesta", &id)) {
+            if let (Some(p), Some(r)) =
+                (r.texto("proveedorId").and_then(Text::as_str), r.texto("id"))
+            {
+                ultimas.insert(p, r);
+            }
+        }
+        let mut citas: Vec<(String, Vec<Text>)> = codigos_de_la_ronda(leido, &id, pool)
+            .into_iter()
+            .filter_map(|(proveedor, codigo)| {
+                let respuesta = *ultimas.get(proveedor.as_str())?;
+                let urls = leido
+                    .hechos
+                    .iter()
+                    .filter(|h| h.tipo() == "cita" && h.texto("respuestaId") == Some(respuesta))
+                    .filter_map(|h| h.texto("url").cloned())
+                    .collect();
+                Some((codigo, urls))
+            })
+            .collect();
+        citas.sort_by_key(|(p, _)| p[1..].parse::<usize>().unwrap_or(usize::MAX));
+        let d = revision_pares::Delatores::de_la_ronda(&self.specs, &strs(&self.pool));
+        revision_pares::lista_de_fuentes(&citas, &d)
     }
 
     /// El prompt del integrador tal como lo lee el investigador, con el archivo adjunto incluido.
@@ -2412,7 +2539,7 @@ impl Puerta {
 
     /// ComprobarUrls (VER-009): comprueba las URLs de la sección 1 de la última verificación de cada
     /// verificador de la ronda (D62: el 1 primero), una sola vez por verificación: las ya comprobadas
-    /// se devuelven sin salir a la red. Hasta 20 por verificación, todas a la vez, 10 s cada una.
+    /// se devuelven sin salir a la red. Hasta 20 por verificación, las de todos a la vez, 10 s cada una.
     pub fn comprobar_urls(&mut self, http: &dyn Http) -> io::Result<ResultadoUrls> {
         self.profundidad += 1;
         let r = (|| -> io::Result<ResultadoUrls> {
@@ -2443,6 +2570,8 @@ impl Puerta {
                 urls: Vec::new(),
                 ya_comprobadas: true,
             };
+            // De cada verificación, lo que falta pedir.
+            let mut pendientes: Vec<(Text, Vec<Hecho>, Vec<Text>)> = Vec::new();
             for salida in salidas {
                 let salida_id = salida.texto("id").cloned().unwrap_or_default();
                 let previas: Vec<Hecho> = hechos
@@ -2465,36 +2594,49 @@ impl Puerta {
                 .into_iter()
                 .filter(|u| !previas.iter().any(|h| h.texto("url") == Some(u)))
                 .collect();
-                let ya_comprobada = !previas.is_empty() && citadas.is_empty();
-                todas.urls.extend(previas);
-                if ya_comprobada {
-                    continue;
+                if previas.is_empty() || !citadas.is_empty() {
+                    todas.ya_comprobadas = false;
                 }
-                todas.ya_comprobadas = false;
-                // Todas a la vez, como el Task.WhenAll de la Unity: a lo más 20 hilos, cada uno con su tiempo.
-                let resultados: Vec<(Option<i64>, Option<String>)> = std::thread::scope(|s| {
-                    let hilos: Vec<_> = citadas
+                pendientes.push((salida_id, previas, citadas));
+            }
+            // PART-079: las de todas las verificaciones a la vez, y la que citan varias, una sola vez: a lo más 20
+            // hilos por verificación, cada uno con su tiempo.
+            let mut distintas: Vec<Text> = Vec::new();
+            for u in pendientes.iter().flat_map(|(_, _, citadas)| citadas) {
+                if !distintas.contains(u) {
+                    distintas.push(u.clone());
+                }
+            }
+            let resultados: Vec<(Option<i64>, Option<String>)> = std::thread::scope(|s| {
+                let hilos: Vec<_> = distintas
+                    .iter()
+                    .map(|u| {
+                        s.spawn(move || {
+                            // Una URL que no es texto válido no es http ni https: no se pide.
+                            urls::comprobar_url(u.as_str().unwrap_or(""), http, TIEMPO_POR_URL)
+                        })
+                    })
+                    .collect();
+                hilos
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            (
+                                None,
+                                Some("la comprobación falló por un error interno".into()),
+                            )
+                        })
+                    })
+                    .collect()
+            });
+            for (salida_id, previas, citadas) in pendientes {
+                todas.urls.extend(previas);
+                for url in citadas {
+                    let (codigo, detalle) = distintas
                         .iter()
-                        .map(|u| {
-                            s.spawn(move || {
-                                // Una URL que no es texto válido no es http ni https: no se pide.
-                                urls::comprobar_url(u.as_str().unwrap_or(""), http, TIEMPO_POR_URL)
-                            })
-                        })
-                        .collect();
-                    hilos
-                        .into_iter()
-                        .map(|h| {
-                            h.join().unwrap_or_else(|_| {
-                                (
-                                    None,
-                                    Some("la comprobación falló por un error interno".into()),
-                                )
-                            })
-                        })
-                        .collect()
-                });
-                for (url, (codigo, detalle)) in citadas.into_iter().zip(resultados) {
+                        .position(|u| *u == url)
+                        .map(|i| resultados[i].clone())
+                        .unwrap_or_default();
                     let mut valores = vec![
                         ("id", Value::Text((self.nuevo_id)().into())),
                         ("rondaId", Value::Text(id.clone())),
@@ -2567,6 +2709,7 @@ impl Puerta {
             else {
                 return Ok(sin_ronda());
             };
+            let aviso_registro = self.aviso_del_registro()?;
             let pool_propio = self.pool_de_la_ronda()?;
             let pool = &strs(&pool_propio)[..];
             let roles = self.roles.clone();
@@ -2853,7 +2996,12 @@ impl Puerta {
                     "no persistida en el registro (se informa en pantalla al pegar cada panel)"
                         .into(),
                 pegados: self.pegados_del_informe(hechos, &id),
-                avisos_captura: seccion_avisos(hechos, &id),
+                armado_con: self.version.clone(),
+                avisos: seccion_busqueda(hechos, &id)
+                    .into_iter()
+                    .chain(seccion_avisos(hechos, &id))
+                    .chain(aviso_registro)
+                    .collect(),
                 retiros: [
                     seccion_retiros(hechos, &id, &codigo_de_proveedor, self.desfase_local),
                     seccion_reemplazos(hechos, &id, &codigo_de_proveedor, self.desfase_local),
@@ -3832,6 +3980,11 @@ impl Puerta {
         self.specs = specs;
     }
 
+    /// INF-019: con qué versiones de la app y del motor se arma el informe.
+    pub fn usar_version(&mut self, version: String) {
+        self.version = Some(version);
+    }
+
     /// PART-036 (A6): «Lo que se pegó» del informe, con las specs en uso.
     fn pegados_del_informe(&self, hechos: &[Hecho], ronda: &Text) -> Option<String> {
         seccion_pegados(hechos, ronda, &self.specs)
@@ -3945,17 +4098,14 @@ impl Puerta {
     pub fn registrar_avisos_captura(
         &mut self,
         etapa: &str,
-        avisos: &[(&str, Option<i64>, bool)],
+        avisos: &[AvisoCaptura],
     ) -> io::Result<()> {
         self.profundidad += 1;
         let r = (|| -> io::Result<()> {
             let Some(ronda_id) = self.ronda_actual.clone() else {
                 return Ok(());
             };
-            let previos: Vec<(String, String)> = if avisos
-                .iter()
-                .any(|(_, m, e)| !(m.is_some_and(|n| n > 1) || *e))
-            {
+            let previos: Vec<(String, String)> = if avisos.iter().any(|a| !a.hay_que_avisar()) {
                 self.leer_registro()?
                     .hechos
                     .iter()
@@ -3976,25 +4126,54 @@ impl Puerta {
             } else {
                 Vec::new()
             };
-            for (proveedor, mensajes, enlace) in avisos {
+            for a in avisos {
                 // Una recaptura limpia reemplaza el aviso anterior de ese panel (el último hecho manda).
-                let con_aviso = mensajes.is_some_and(|n| n > 1) || *enlace;
-                if !con_aviso && !previos.iter().any(|(e, p)| e == etapa && p == proveedor) {
+                if !a.hay_que_avisar()
+                    && !previos.iter().any(|(e, p)| e == etapa && *p == a.proveedor)
+                {
                     continue;
                 }
+                let mut campos = vec![
+                    ("id", Value::Text((self.nuevo_id)().into())),
+                    ("rondaId", Value::Text(Text::from(ronda_id.as_str()))),
+                    ("etapa", Value::Text(etapa.into())),
+                    ("proveedorId", Value::Text(a.proveedor.as_str().into())),
+                    (
+                        "mensajesDePersona",
+                        a.mensajes.map_or(Value::Null, Value::Integer),
+                    ),
+                    ("enlaceDescarga", Value::Bool(a.enlace)),
+                    ("avisadoEn", Value::Text(self.ahora().into())),
+                ];
+                if a.escribiendo {
+                    campos.push(("escribiendo", Value::Bool(true)));
+                }
+                self.escribir(&Hecho::nuevo("aviso-captura", &campos)?)?;
+            }
+            Ok(())
+        })();
+        self.asentar(r)
+    }
+
+    /// INF-020: lo que la persona declaró al enviar: la búsqueda web estaba activada en esos paneles. Es su palabra,
+    /// la app no lo comprueba.
+    pub fn registrar_busqueda_declarada(&mut self, etapa: &str, ids: &[String]) -> io::Result<()> {
+        self.profundidad += 1;
+        let r = (|| -> io::Result<()> {
+            let Some(ronda_id) = self.ronda_actual.clone() else {
+                return Ok(());
+            };
+            for id in ids {
                 let h = Hecho::nuevo(
-                    "aviso-captura",
+                    "condicion-herramientas",
                     &[
                         ("id", Value::Text((self.nuevo_id)().into())),
                         ("rondaId", Value::Text(Text::from(ronda_id.as_str()))),
+                        ("proveedorId", Value::Text(id.as_str().into())),
                         ("etapa", Value::Text(etapa.into())),
-                        ("proveedorId", Value::Text((*proveedor).into())),
-                        (
-                            "mensajesDePersona",
-                            mensajes.map_or(Value::Null, Value::Integer),
-                        ),
-                        ("enlaceDescarga", Value::Bool(*enlace)),
-                        ("avisadoEn", Value::Text(self.ahora().into())),
+                        ("busquedaWebActivada", Value::Bool(true)),
+                        ("fuente", Value::Text(FUENTE_DECLARADA.into())),
+                        ("registradoEn", Value::Text(self.ahora().into())),
                     ],
                 )?;
                 self.escribir(&h)?;
@@ -4002,6 +4181,33 @@ impl Puerta {
             Ok(())
         })();
         self.asentar(r)
+    }
+
+    /// REG-019: qué decirle a la persona si el registro de la conversación tiene líneas que no se pueden leer.
+    pub fn aviso_del_registro(&mut self) -> io::Result<Option<String>> {
+        let leido = self.leer_registro()?;
+        let (Some(primera), Some(id)) = (leido.lineas_ilegibles.first(), &self.conversacion_actual)
+        else {
+            return Ok(None);
+        };
+        let (n, linea) = (leido.lineas_ilegibles.len(), primera.numero);
+        let que = if leido.ultima_linea_incompleta {
+            format!(
+                "La última línea del registro (la {linea}) quedó a medio escribir, como cuando el equipo se apaga de golpe. Lo que decía no se puede leer; lo anterior está completo."
+            )
+        } else if n == 1 {
+            format!(
+                "El registro tiene una línea que no se puede leer, la {linea}. Lo que decía falta en la app y en el informe."
+            )
+        } else {
+            format!(
+                "El registro tiene {n} líneas que no se pueden leer; la primera es la {linea}. Lo que decían falta en la app y en el informe."
+            )
+        };
+        Ok(Some(format!(
+            "{que} La app no cambió el archivo: conversaciones/{id}{}, en la carpeta de datos.",
+            registro::SUFIJO_REGISTRO
+        )))
     }
 
     /// RON-020: los investigadores de la ronda: el consejo menos quien salió de ella sin haber respondido.
@@ -4884,6 +5090,38 @@ fn con_punto(t: &str) -> String {
     }
 }
 
+/// INF-020: la búsqueda web que la persona declaró al enviar, por etapa. None si no declaró ninguna.
+fn seccion_busqueda(hechos: &[Hecho], ronda: &Text) -> Option<String> {
+    let mut etapas: Vec<(&str, Vec<String>)> = Vec::new();
+    for h in hechos.iter().filter(|h| {
+        es_de(h, "condicion-herramientas", ronda)
+            && h.valor("busquedaWebActivada") == &Value::Bool(true)
+            && h.texto("fuente").and_then(Text::as_str) == Some(FUENTE_DECLARADA)
+    }) {
+        let cad = |k: &str| h.texto(k).and_then(Text::as_str).unwrap_or_default();
+        let (etapa, quien) = (
+            cad("etapa"),
+            chatcog::specs::provider_name(cad("proveedorId")),
+        );
+        match etapas.iter_mut().find(|(e, _)| *e == etapa) {
+            Some((_, v)) if v.contains(&quien) => {}
+            Some((_, v)) => v.push(quien),
+            None => etapas.push((etapa, vec![quien])),
+        }
+    }
+    if etapas.is_empty() {
+        return None;
+    }
+    let partes: Vec<String> = etapas
+        .iter()
+        .map(|(e, v)| format!("{} ({})", ronda::nombre_de_etapa(e), ronda::lista_con_y(v)))
+        .collect();
+    Some(format!(
+        "**Búsqueda web:** al enviar, la persona declaró que estaba activada en {}. La app no lo comprueba.",
+        ronda::lista_con_y(&partes)
+    ))
+}
+
 /// PART-033 (B2): los avisos de captura de la ronda para «Condiciones de la ronda», el último de cada panel y
 /// etapa.
 fn seccion_avisos(hechos: &[Hecho], ronda: &Text) -> Vec<String> {
@@ -4912,6 +5150,9 @@ fn seccion_avisos(hechos: &[Hecho], ronda: &Text) -> Vec<String> {
             chatcog::specs::provider_name(&cad(h, "proveedorId")),
             ronda::nombre_de_etapa(&cad(h, "etapa"))
         );
+        if h.valor("escribiendo") == &Value::Bool(true) {
+            lineas.push(format!("{quien}: la página seguía escribiendo cuando se capturó, así que la respuesta guardada puede estar incompleta."));
+        }
         if let Some(n) = h.entero("mensajesDePersona").filter(|n| *n > 1) {
             lineas.push(format!("{quien}: la conversación tuvo {n} mensajes de la persona; el registro guarda el que pegó la app y la última respuesta."));
         }
@@ -5694,20 +5935,21 @@ mod pruebas {
         );
     }
     use crate::urls::pruebas::HttpFalso;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
     use std::time::Duration;
 
     /// Guarda los PDF pedidos; si se le dice, falla en uno.
     #[derive(Default)]
     struct PdfFalso {
-        pedidos: RefCell<Vec<(PathBuf, String)>>,
+        pedidos: Mutex<Vec<(PathBuf, String)>>,
         fallar_en: Option<&'static str>,
     }
 
     impl Pdf for PdfFalso {
         fn generar(&self, _: &Text, ruta: &Path, titulo: &str) -> Result<(), String> {
             self.pedidos
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .push((ruta.to_path_buf(), titulo.to_string()));
             if self
                 .fallar_en
@@ -6328,7 +6570,66 @@ mod pruebas {
             fs::read_to_string(existente.join("anterior.md")).unwrap(),
             "anterior"
         );
-        assert!(pdf.pedidos.borrow().is_empty());
+        assert!(pdf.pedidos.lock().unwrap().is_empty());
+    }
+
+    // PART-079: los PDF de la carpeta se arman a la vez, y el mensaje y la nota salen en el orden de siempre.
+    #[test]
+    fn informe_los_pdf_se_arman_a_la_vez_y_se_cuentan_en_orden() {
+        /// Cada pedido espera a que haya otro en curso. Fallan dos, el primero más tarde que el segundo.
+        #[derive(Default)]
+        struct ALaVez(std::sync::Mutex<(usize, usize)>, std::sync::Condvar);
+        impl Pdf for ALaVez {
+            fn generar(&self, _: &Text, ruta: &Path, _: &str) -> Result<(), String> {
+                let mut g = self.0.lock().unwrap();
+                g.0 += 1;
+                g.1 = g.1.max(g.0);
+                self.1.notify_all();
+                let espera = Duration::from_secs(2);
+                g = self.1.wait_timeout_while(g, espera, |g| g.1 < 2).unwrap().0;
+                g.0 -= 1;
+                drop(g);
+                let nombre = ruta.file_name().unwrap().to_string_lossy().into_owned();
+                if nombre == "1 - A.pdf" {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if nombre.ends_with("A.pdf") || nombre.ends_with("C.pdf") {
+                    return Err("falló".into());
+                }
+                fs::write(ruta, "%PDF").map_err(|e| e.to_string())
+            }
+        }
+        let c = Carpeta::nueva("pdf-a-la-vez");
+        let doc = |n: &str| (n.to_string(), n.to_string(), Text::from(n));
+        let pdf = ALaVez::default();
+        let r = entregar_carpeta(
+            &c.0.join("informes"),
+            "informe",
+            &Text::from("texto"),
+            &[doc("1 - A"), doc("2 - B"), doc("3 - C")],
+            &[],
+            &[],
+            true,
+            &[doc("4 - A"), doc("5 - B"), doc("6 - C")],
+            &pdf,
+        )
+        .unwrap();
+        assert!(
+            r.mensaje.ends_with("1 de 3 respuestas completas; 2 con archivos faltantes (nombrados en \"FALTAN - respuestas sin PDF.txt\"). 1 de 3 revisiones de pares completas; con archivos faltantes: 4 - A, 6 - C."),
+            "{}",
+            r.mensaje
+        );
+        let respuestas =
+            c.0.join("informes/informe")
+                .join(informe::SUBCARPETA_RESPUESTAS);
+        let nota = fs::read_to_string(respuestas.join(NOMBRE_FALTANTES)).unwrap();
+        assert!(
+            nota.ends_with("\n- 1 - A: no se pudo generar el PDF (falló)\n- 3 - C: no se pudo generar el PDF (falló)\n"),
+            "{nota}"
+        );
+        if std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+            assert!(pdf.0.lock().unwrap().1 > 1, "uno por uno");
+        }
     }
 
     // D21: el historial recuerda cada informe y cada registro por largo y fecha, y solo relee lo
@@ -8064,11 +8365,11 @@ mod pruebas {
     #[test]
     fn el_informe_trae_los_archivos_del_redactor() {
         /// Lo que hay en «redactor» cada vez que se pide un PDF junto a esa subcarpeta.
-        struct VeLaSubcarpeta(RefCell<Vec<String>>);
+        struct VeLaSubcarpeta(Mutex<Vec<String>>);
         impl Pdf for VeLaSubcarpeta {
             fn generar(&self, _: &Text, ruta: &Path, _: &str) -> Result<(), String> {
                 if let Ok(d) = fs::read_dir(ruta.with_file_name(informe::SUBCARPETA_REDACTOR)) {
-                    self.0.borrow_mut().extend(
+                    self.0.lock().unwrap().extend(
                         d.flatten()
                             .map(|e| e.file_name().to_string_lossy().into_owned()),
                     );
@@ -8116,15 +8417,15 @@ mod pruebas {
             Some("redaccion")
         );
         todas_las_partes(&mut p);
-        let pdf = VeLaSubcarpeta(RefCell::new(Vec::new()));
+        let pdf = VeLaSubcarpeta(Mutex::new(Vec::new()));
         let r = p.armar_informe(&HttpFalso::default(), &pdf);
         assert!(r.ok && r.completo, "{}", r.mensaje);
         let quien = chatcog::specs::provider_name(&redactor);
         let (imagen, paquete) = (format!("{quien} — 1.png"), format!("{quien} — 2.zip"));
         assert!(
-            pdf.0.borrow().contains(&imagen),
+            pdf.0.lock().unwrap().contains(&imagen),
             "la imagen ya está en «redactor» al pedir el PDF: {:?}",
-            pdf.0.borrow()
+            pdf.0.lock().unwrap()
         );
         let carpeta = r.ruta.unwrap();
         let sub = carpeta.join(informe::SUBCARPETA_REDACTOR);
@@ -8387,6 +8688,61 @@ mod pruebas {
         let r = p.comprobar_urls(&http).unwrap();
         assert!(r.ya_comprobadas);
         assert_eq!(http.0.lock().unwrap().len(), pedidas_antes + 5);
+    }
+
+    // PART-079 (VER-009): las URL de todos los verificadores se piden juntas, y la que citan dos, una sola vez; cada
+    // verificación conserva sus hechos, en su orden.
+    #[test]
+    fn urls_las_de_dos_verificadores_se_piden_juntas_y_sin_repetir() {
+        /// Cada pedido espera a que las cinco distintas estén en curso.
+        #[derive(Default)]
+        struct Juntas(std::sync::Mutex<Vec<String>>, std::sync::Condvar);
+        impl Http for Juntas {
+            fn pedir(&self, url: &str, _: &str, _: Duration) -> Result<u16, String> {
+                let mut g = self.0.lock().unwrap();
+                g.push(url.to_string());
+                self.1.notify_all();
+                let espera = Duration::from_secs(2);
+                let (_g, r) = self
+                    .1
+                    .wait_timeout_while(g, espera, |g| g.len() < 5)
+                    .unwrap();
+                assert!(!r.timed_out(), "no se pidieron juntas");
+                Ok(200)
+            }
+        }
+        let c = Carpeta::nueva("urls-juntas");
+        let mut p = ronda_hasta_la_redaccion(&c.0);
+        let http = Juntas::default();
+        let r = p.comprobar_urls(&http).unwrap();
+        let mut pedidas = http.0.lock().unwrap().clone();
+        pedidas.sort();
+        assert_eq!(
+            pedidas,
+            [
+                "https://a.org",
+                "https://b.org/404",
+                "https://c.org/sin-head",
+                "https://d.org/otra",
+                "https://x.invalid/p"
+            ]
+        );
+        let campo = |h: &Hecho, n| h.texto(n).unwrap().to_string_lossy().into_owned();
+        let urls: Vec<String> = r.urls.iter().map(|h| campo(h, "url")).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://a.org",
+                "https://x.invalid/p",
+                "https://b.org/404",
+                "https://c.org/sin-head",
+                "https://a.org",
+                "https://d.org/otra"
+            ]
+        );
+        assert!(r.urls.iter().all(|h| h.entero("codigo") == Some(200)));
+        let de = |i: usize| campo(&r.urls[i], "salidaVerificadorId");
+        assert!(de(0) == de(3) && de(4) == de(5) && de(0) != de(4));
     }
 
     // D21, medición a mano (D16): registrar_capturas del integrador y de los verificadores sobre la
@@ -8743,14 +9099,14 @@ Ronda: r{i}
         p.registrar_avisos_captura(
             "investigacion",
             &[
-                ("chatgpt", Some(1), false),
-                ("gemini", None, false),
-                ("claude", Some(3), false),
-                ("mistral", Some(1), true),
+                aviso("chatgpt", Some(1), false),
+                aviso("gemini", None, false),
+                aviso("claude", Some(3), false),
+                aviso("mistral", Some(1), true),
             ],
         )
         .unwrap();
-        p.registrar_avisos_captura("investigacion", &[("claude", Some(4), true)])
+        p.registrar_avisos_captura("investigacion", &[aviso("claude", Some(4), true)])
             .unwrap();
         let hechos = hechos_de(&c.0, &p);
         let v: Vec<(String, Option<i64>, bool)> = de_tipo(&hechos, "aviso-captura")
@@ -8780,6 +9136,191 @@ Ronda: r{i}
             ]
         );
         assert!(seccion_avisos(&hechos, &Text::from("otra")).is_empty());
+    }
+
+    /// CAP-020: capturar mientras la página sigue escribiendo queda en el registro y en el informe; una recaptura
+    /// limpia lo quita, y una captura terminada no escribe el campo.
+    #[test]
+    fn una_captura_a_medio_escribir_se_avisa_hasta_la_recaptura_limpia() {
+        let c = Carpeta::nueva("aviso-a-medias");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        p.registrar_avisos_captura(
+            "investigacion",
+            &[
+                AvisoCaptura {
+                    escribiendo: true,
+                    ..aviso("claude", Some(1), false)
+                },
+                aviso("gemini", Some(2), false),
+            ],
+        )
+        .unwrap();
+        let ronda = Text::from(p.ronda_actual.clone().unwrap().as_str());
+        let hechos = hechos_de(&c.0, &p);
+        assert_eq!(
+            seccion_avisos(&hechos, &ronda)[0],
+            "Claude (Investigación): la página seguía escribiendo cuando se capturó, así que la respuesta guardada puede estar incompleta."
+        );
+        let gemini = de_tipo(&hechos, "aviso-captura").last().unwrap();
+        assert!(!String::from_utf8_lossy(&gemini.a_linea()).contains("escribiendo"));
+        p.registrar_avisos_captura("investigacion", &[aviso("claude", Some(1), false)])
+            .unwrap();
+        let ahora = seccion_avisos(&hechos_de(&c.0, &p), &ronda);
+        assert!(ahora.iter().all(|l| !l.contains("Claude")), "{ahora:?}");
+    }
+
+    /// INF-020: lo que la persona declaró al enviar sale en el informe como declaración, por etapa, sin repetir.
+    #[test]
+    fn la_busqueda_declarada_al_enviar_sale_en_el_informe_como_declaracion() {
+        let c = Carpeta::nueva("busqueda-declarada");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        let ronda = Text::from(p.ronda_actual.clone().unwrap().as_str());
+        assert_eq!(seccion_busqueda(&hechos_de(&c.0, &p), &ronda), None);
+        p.registrar_busqueda_declarada("investigacion", &["claude".into(), "gemini".into()])
+            .unwrap();
+        p.registrar_busqueda_declarada("verificacion", &["deepseek".into()])
+            .unwrap();
+        p.registrar_busqueda_declarada("investigacion", &["claude".into()])
+            .unwrap();
+        assert_eq!(
+            seccion_busqueda(&hechos_de(&c.0, &p), &ronda).unwrap(),
+            "**Búsqueda web:** al enviar, la persona declaró que estaba activada en Investigación (Claude y Gemini) y Verificación (DeepSeek). La app no lo comprueba."
+        );
+        assert_eq!(
+            seccion_busqueda(&hechos_de(&c.0, &p), &Text::from("otra")),
+            None
+        );
+    }
+
+    /// REG-019: una línea ilegible se cuenta, se ubica y sale en el informe; el archivo no se toca.
+    #[test]
+    fn una_linea_ilegible_del_registro_se_dice_en_la_app_y_en_el_informe() {
+        let c = Carpeta::nueva("registro-danado");
+        let mut p = nueva_puerta(&c.0);
+        assert_eq!(p.aviso_del_registro().unwrap(), None);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        assert_eq!(p.aviso_del_registro().unwrap(), None);
+        let id = p.conversacion_actual.clone().unwrap();
+        let ruta = registro::ruta_archivo(&c.0, &id);
+        let sano = fs::read_to_string(&ruta).unwrap();
+        let archivo = format!("conversaciones/{id}.v2.jsonl");
+
+        // La última a medias: la firma de un corte.
+        fs::write(&ruta, format!("{sano}{{\"tipo\":\"resp")).unwrap();
+        let n = sano.lines().count();
+        assert_eq!(
+            p.aviso_del_registro().unwrap().unwrap(),
+            format!(
+                "La última línea del registro (la {}) quedó a medio escribir, como cuando el equipo se apaga de golpe. Lo que decía no se puede leer; lo anterior está completo. La app no cambió el archivo: {archivo}, en la carpeta de datos.",
+                n + 1
+            )
+        );
+
+        let roto = format!("roto\n{sano}roto también\n");
+        fs::write(&ruta, &roto).unwrap();
+        let aviso = p.aviso_del_registro().unwrap().unwrap();
+        assert_eq!(
+            aviso,
+            format!(
+                "El registro tiene 2 líneas que no se pueden leer; la primera es la 1. Lo que decían falta en la app y en el informe. La app no cambió el archivo: {archivo}, en la carpeta de datos."
+            )
+        );
+        assert!(informe_de(&mut p).contains(&aviso));
+        assert!(fs::read_to_string(&ruta).unwrap().starts_with(&roto));
+    }
+
+    /// INF-019: el informe dice con qué versiones se armó; sin versión no inventa la línea.
+    #[test]
+    fn el_informe_dice_con_que_version_se_armo() {
+        let c = Carpeta::nueva("version-del-informe");
+        let mut p = nueva_puerta(&c.0);
+        p.abrir_ronda("¿Pregunta?").unwrap();
+        assert!(!informe_de(&mut p).contains("Armado con"));
+        p.usar_version("ResearchCouncil 9.9.9 y el motor ChatCOG v8.8.8".into());
+        let md = informe_de(&mut p);
+        assert!(
+            md.contains("\nArmado con ResearchCouncil 9.9.9 y el motor ChatCOG v8.8.8\n"),
+            "{md}"
+        );
+    }
+
+    /// INT-011: el archivo del integrador trae, tras la tabla, qué fuentes cita cada respuesta, con los P de la ronda. Si
+    /// con la lista no cabe en su página, va sin ella y la app lo dice.
+    #[test]
+    fn el_archivo_del_integrador_trae_las_fuentes_de_cada_respuesta() {
+        let c = Carpeta::nueva("fuentes-integrador");
+        let (mut p, lotes) = ronda_hasta_la_integracion(&c.0);
+        let mut con_fuentes: Vec<Lectura> = lote(&lotes, "investigacion")
+            .into_iter()
+            .filter(|l| ["gemini", "claude"].contains(&l.id.as_str()))
+            .collect();
+        for l in &mut con_fuentes {
+            let propia = if l.id == "gemini" { "una" } else { "otra" };
+            l.html = Some(
+                format!(
+                    r#"<p>Dato <a href="https://ejemplo.org/comun">1</a> <a href="https://ejemplo.org/{propia}-propia">2</a></p>"#
+                )
+                .into(),
+            );
+        }
+        let ronda = p.ronda_actual.clone().unwrap();
+        let refs: Vec<&Lectura> = con_fuentes.iter().collect();
+        p.escribir_respuestas(&ronda, &refs, &confirmada).unwrap();
+        let a = p.armar_integrador().unwrap();
+        let archivo = a.cuerpo_archivo.to_string_lossy().into_owned();
+        let sin_marcas: Vec<&str> = archivo
+            .lines()
+            .filter(|l| !l.starts_with("[[CC-"))
+            .collect();
+        let desde = sin_marcas
+            .iter()
+            .position(|l| *l == revision_pares::ENCABEZADO_FUENTES)
+            .unwrap_or_else(|| panic!("{archivo}"));
+        assert!(sin_marcas[0].starts_with("H1|"), "{archivo}");
+        let sello = p_del_sello(&c.0, &p);
+        let mut dos = [sello["gemini"].clone(), sello["claude"].clone()];
+        dos.sort();
+        let lista = &sin_marcas[desde + 1..];
+        assert!(
+            lista.contains(&format!("{}|https://ejemplo.org/comun", dos.join(",")).as_str()),
+            "{lista:?}"
+        );
+        assert!(
+            lista.contains(&format!("{}|https://ejemplo.org/una-propia", sello["gemini"]).as_str()),
+            "{lista:?}"
+        );
+        assert_eq!(a.aviso, None);
+
+        let techo = a.cuerpo_archivo.as_bytes().len() - 1;
+        assert_eq!(p.roles.integrador, "deepseek");
+        p.usar_specs(datos::SPECS_JSON.replacen(
+            "\"limiteArchivoBytes\":90000",
+            &format!("\"limiteArchivoBytes\":{techo}"),
+            1,
+        ));
+        let a = p.armar_integrador().unwrap();
+        assert!(
+            !a.cuerpo_archivo
+                .to_string_lossy()
+                .contains(revision_pares::ENCABEZADO_FUENTES)
+        );
+        assert_eq!(
+            a.aviso.as_deref(),
+            Some(
+                "El archivo va sin la lista de fuentes de cada respuesta: con ella no cabía en la página del integrador."
+            )
+        );
+    }
+
+    fn aviso(proveedor: &str, mensajes: Option<i64>, enlace: bool) -> AvisoCaptura {
+        AvisoCaptura {
+            proveedor: proveedor.into(),
+            mensajes,
+            enlace,
+            escribiendo: false,
+        }
     }
 
     // PART-032 (D52.3, A6): «Lo que se pegó» dice cuánto se pegó, las veces repetidas y el archivo que no cabe.

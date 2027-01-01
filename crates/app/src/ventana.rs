@@ -585,6 +585,9 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <string> texto-abrir;
         in property <bool> puede-abrir;
         in property <string> como-copiar;
+        in property <string> texto-respaldar;
+        in property <string> respaldo-estado;
+        in property <bool> respaldo-problema;
         callback guardar();
         callback entrar(string);
         callback volver();
@@ -593,6 +596,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         callback apariencia-elegida();
         callback copiar-ruta();
         callback abrir-carpeta();
+        callback respaldar();
 
         // ----- Historial y Ayuda
         in property <[Anterior]> anteriores;
@@ -1003,6 +1007,19 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                         alignment: start;
                                         Boton { text: root.texto-copiar; clicked => { root.copiar-ruta(); } }
                                         if root.puede-abrir : Boton { text: root.texto-abrir; clicked => { root.abrir-carpeta(); } }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        Boton { text: root.texto-respaldar; clicked => { root.respaldar(); } }
+                                    }
+                                    Parrafo {
+                                        visible: self.text != "";
+                                        height: self.text != "" ? self.preferred-height : 0px;
+                                        text: root.respaldo-estado;
+                                        color: root.respaldo-problema ? Tono.problema : Palette.foreground;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                        accessible-live-region: polite;
                                     }
                                     Secundario { text: root.como-copiar; }
                                 }

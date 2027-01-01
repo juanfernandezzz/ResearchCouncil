@@ -3,13 +3,13 @@
 //! botón «Actualizar» baja el instalador y lo corre con /SILENT; la app se cierra y el instalador la reabre.
 //! La lógica de qué ofrecer y los textos están en nucleo::actualizacion; la red, en verificacion.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nucleo::actualizacion as act;
 use slint::{ComponentHandle, Weak};
-use verificacion::HttpSinCookies;
+use verificacion::{Falla, HttpSinCookies};
 
 use crate::ventana::Ventana;
 
@@ -141,8 +141,19 @@ fn mostrar(ui: &Ventana, texto: &str, boton: &str) {
     ui.set_aviso_progreso(-1.0);
 }
 
-/// El botón: baja el instalador al temporal con la barra de avance y lo corre. En el hilo de la
-/// interfaz; la descarga va en otro.
+/// PART-078: una carpeta nueva por descarga, para que junto al instalador no haya nada que no bajó esta vez. Las de
+/// antes se borran; si una sigue en uso, queda.
+fn carpeta_de_descarga() -> std::io::Result<PathBuf> {
+    let todas = std::env::temp_dir().join("ResearchCouncil-actualizacion");
+    let _ = std::fs::remove_dir_all(&todas);
+    std::fs::create_dir_all(&todas)?;
+    let nueva = todas.join(crate::nuevo_id());
+    std::fs::create_dir(&nueva)?;
+    Ok(nueva)
+}
+
+/// El botón: baja el instalador al temporal con la barra de avance, comprueba que es el publicado y lo corre. En
+/// el hilo de la interfaz; la descarga va en otro.
 fn descargar(debil: Weak<Ventana>) {
     let Some(ui) = debil.upgrade() else {
         return;
@@ -151,26 +162,38 @@ fn descargar(debil: Weak<Ventana>) {
     ui.set_aviso_boton("".into());
     ui.set_aviso_progreso(0.0);
     ui.set_aviso_texto(act::descargando(&nueva, 0).into());
-    let destino = std::env::temp_dir().join(act::ARCHIVO_INSTALADOR);
     std::thread::spawn(move || {
-        let url = format!("{}{}", act::RELEASE, act::ARCHIVO_INSTALADOR);
+        let url = act::url_de_version(&nueva, act::ARCHIVO_INSTALADOR);
+        let url_huella = act::url_de_version(&nueva, act::ARCHIVO_HUELLA);
         let mut vista = u32::MAX;
-        let r =
-            HttpSinCookies::nuevo().descargar(&url, &destino, TECHO_DESCARGA, |leido, total| {
-                let p = (leido * 100).checked_div(total).unwrap_or(0).min(100) as u32;
-                if p == vista {
-                    return;
-                }
-                vista = p;
-                let nueva = nueva.clone();
-                let _ = debil.upgrade_in_event_loop(move |ui| {
-                    ui.set_aviso_progreso(p as f32 / 100.0);
-                    ui.set_aviso_texto(act::descargando(&nueva, p).into());
-                });
+        let r = carpeta_de_descarga()
+            .map_err(|e| Falla::SinDescarga(e.to_string()))
+            .and_then(|carpeta| {
+                let destino = carpeta.join(act::ARCHIVO_INSTALADOR);
+                HttpSinCookies::nuevo().descargar_comprobado(
+                    &url,
+                    &url_huella,
+                    &destino,
+                    TECHO_DESCARGA,
+                    |leido, total| {
+                        let p = (leido * 100).checked_div(total).unwrap_or(0).min(100) as u32;
+                        if p == vista {
+                            return;
+                        }
+                        vista = p;
+                        let nueva = nueva.clone();
+                        let _ = debil.upgrade_in_event_loop(move |ui| {
+                            ui.set_aviso_progreso(p as f32 / 100.0);
+                            ui.set_aviso_texto(act::descargando(&nueva, p).into());
+                        });
+                    },
+                )?;
+                Ok(destino)
             });
         let _ = debil.upgrade_in_event_loop(move |ui| match r {
-            Err(_) => mostrar(&ui, act::SIN_DESCARGA, act::BOTON_REINTENTAR),
-            Ok(()) => instalar(&ui, &destino),
+            Err(Falla::SinDescarga(_)) => mostrar(&ui, act::SIN_DESCARGA, act::BOTON_REINTENTAR),
+            Err(Falla::NoCoincide) => mostrar(&ui, act::NO_COINCIDE, act::BOTON_REINTENTAR),
+            Ok(destino) => instalar(&ui, &destino),
         });
     });
 }
@@ -253,6 +276,15 @@ mod pruebas {
         ] {
             assert!(publicar.contains(archivo), "{archivo}");
         }
+        // PART-078: sin su huella en el Release, ninguna app podría actualizarse.
+        let crear = publicar
+            .lines()
+            .find(|l| l.starts_with("gh release create \"v$version\" $instalador"))
+            .expect("la línea que crea el Release");
+        assert!(crear.contains(&format!(
+            "(Join-Path $carpeta '{}')",
+            nucleo::actualizacion::ARCHIVO_HUELLA
+        )));
     }
 
     // ARR-012: el aviso literal si falta WebView2 y la oferta de abrir la descarga; la instalación sigue igual.
@@ -301,9 +333,11 @@ mod pruebas {
         );
         assert_eq!(
             codigo.matches("descargar(").count(),
-            4,
-            "su definición, el botón, la llamada a la red y actualizar_ahora"
+            3,
+            "su definición, el botón y actualizar_ahora"
         );
+        // PART-078: la única descarga del instalador es la que comprueba su huella.
+        assert_eq!(codigo.matches("descargar_comprobado(").count(), 1);
         assert_eq!(
             codigo.matches("actualizar_ahora(").count(),
             1,

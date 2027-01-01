@@ -129,6 +129,13 @@ Propósito: pegar pregunta, revisión de pares y prompts de rol en el compositor
 - Prueba: manual — medido con Juan el 2026-12-20, en las páginas reales (PART-059).
 - Plataforma: ambas
 
+### ESC-021 · Las conversaciones nuevas se abren a la vez (PART-093)
+- Qué hace: al pegar la revisión de pares o el prompt de un puesto, y al mostrar los paneles de los operadores, las páginas empiezan a cargar juntas. El pegado sigue de a un panel y con ese panel al frente; cada uno espera solo su propia página y vuelve a mirar que la conversación esté vacía. El diagnóstico anota cuánto tardó cada una (`conversacion-nueva`).
+- Condición y resultado observable: las siete páginas empiezan a navegar mientras el resultado todavía dice «1 de 7». Cada página navega una sola vez.
+- Fuente: mejora 1, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/app/src/pruebaronda.rs («las conversaciones nuevas se abren a la vez»). Manual en el PC de Juan: el tiempo y la memoria con páginas reales.
+- Plataforma: ambas
+
 ## Invariantes
 
 ### ESC-019 · Única tolerancia del pegado

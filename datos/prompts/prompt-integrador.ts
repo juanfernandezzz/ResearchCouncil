@@ -58,6 +58,8 @@ Las lineas de categoria LIMITACION no describen las respuestas: registran algo q
 
 El estado dice lo que el investigador comprobo en la web: VERIFICADO (una fuente que abrio lo sostiene), REFUTADO (una fuente que abrio lo contradice), NO_VERIFICABLE (no encontro una fuente o no abrio) o NO_REVISADO (no lo comprobo). Un hallazgo REFUTADO no es un hecho en el que puedas apoyarte, y uno NO_VERIFICABLE o NO_REVISADO no esta comprobado.
 
+Despues de la tabla puede venir una lista con el titulo FUENTES QUE CITA CADA RESPUESTA. No la escribio ningun investigador: la armo el programa con los enlaces que trae cada respuesta. Cada linea dice que respuestas citan un enlace, y el enlace. Dos enlaces iguales con distinto numero entre parentesis pueden ser paginas distintas. La lista no dice que la fuente sostenga lo que la respuesta afirma.
+
 QUE TIENES QUE HACER
 
 La segunda linea de tu respuesta, justo despues de la linea ARCHIVO, tiene que ser un titulo corto, de no mas de ocho palabras, que diga de que trata la pregunta. Escribelo asi:
@@ -78,7 +80,8 @@ Solo la primera se puede resolver con evidencia. Las otras tres necesitan una de
 
 2. CALIDAD DE LAS CONVERGENCIAS
 Para cada convergencia registrada, di si las respuestas que coinciden citan las mismas fuentes o fuentes distintas. Coincidir citando la misma fuente unica no es lo mismo que coincidir por caminos independientes.
-Si la tabla no trae informacion de fuentes para una convergencia, dilo.
+Usa la lista de fuentes para ver si esas respuestas comparten enlaces, y nombra la fuente compartida por su enlace. La lista es de cada respuesta completa, no de cada hallazgo: compartir un enlace no prueba que lo usaran para esa convergencia. Dilo asi.
+Si ni la tabla ni la lista traen informacion de fuentes para una convergencia, dilo.
 
 3. LO QUE NADIE DIJO
 Reune las ausencias registradas y di que partes de la pregunta original quedaron sin responder por ninguna de las respuestas.
@@ -92,7 +95,7 @@ Primero, lo que es firme: lo que la mayoria de las respuestas afirma y que ningu
 Segundo, las contradicciones que mas importan: de todas las divergencias, elige las que tendrian consecuencias practicas mas serias si se toma la version equivocada, y di por que. No mas de cinco.
 Tercero, lo que nadie resolvio y sigue abierto: las ausencias que dejan a quien pregunto sin una respuesta que necesita.
 Cuarto, que hacer con esto: que conviene verificar primero y en que tipo de fuente, segun lo que la tabla muestra.
-Tambien en esta seccion cada parrafo tiene que referenciar los hallazgos en que se apoya, con su identificador entre corchetes. No agregues nada que no este en la tabla.
+Tambien en esta seccion cada parrafo tiene que referenciar los hallazgos en que se apoya, con su identificador entre corchetes. No agregues nada que no este en la tabla ni en la lista de fuentes.
 
 COMO SE ESCRIBE
 
@@ -102,11 +105,11 @@ Escribe el informe completo aqui, en este chat, como texto. No lo entregues como
 
 REGLA OBLIGATORIA: cada parrafo que escribas tiene que contener al menos una referencia a un hallazgo de la tabla, con su identificador entre corchetes. Por ejemplo: [H12]. Si un parrafo se apoya en varios hallazgos, ponlos todos: [H12] [H31].
 
-No puedes afirmar nada que no este en la tabla. Si la tabla no alcanza para responder algo de las cinco secciones, escribelo en un parrafo que empiece con LA TABLA NO ALCANZA y explica que falta. Ese parrafo es el unico que puede ir sin referencias.
+No puedes afirmar nada que no este en la tabla. La unica excepcion es que respuestas citan cada enlace, que sale de la lista de fuentes. Si la tabla no alcanza para responder algo de las cinco secciones, escribelo en un parrafo que empiece con LA TABLA NO ALCANZA y explica que falta. Ese parrafo es el unico que puede ir sin referencias.
 
 TRES COSAS QUE NO TIENES QUE HACER
 
-No busques informacion. No uses lo que sabes del tema por fuera de la tabla. Trabaja solo con lo que la tabla dice.
+No busques informacion. No uses lo que sabes del tema por fuera de la tabla. Trabaja solo con lo que dicen la tabla y la lista de fuentes.
 
 No decidas quien tiene razon. Tu informe describe como se relacionan los registros, no cual es correcto.
 
