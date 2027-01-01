@@ -7,7 +7,7 @@ use crate::registro::es_blanco;
 use chatcog::{Text, only_adds_spaces};
 use std::collections::HashMap;
 use std::ops::Range;
-// D97 (PART-063 AC2): IndexOf ordinal desde `desde`; parseos.rs usa el mismo.
+// D97 (PART-063 AC2): IndexOf ordinal desde `desde`, demostrado con Verus; parseos.rs usa el mismo.
 use verificado::buscar;
 
 /// PART-055 (AC6, AC7): lo que delata a los investigadores de la ronda: sus «terminos» (los largos primero), sus ids
@@ -120,7 +120,7 @@ fn mostrar(u: &[u16]) -> String {
     String::from_utf16_lossy(u)
 }
 
-/// D97 (PART-063 AC3): los trozos los elige verificado::partir. El separador no va vacío
+/// D97 (PART-063 AC3): los trozos los elige verificado::partir, demostrada con Verus. El separador no va vacío
 /// (todos son literales); con uno vacío tampoco terminaba el de antes.
 fn partir<'a>(t: &'a [u16], separador: &[u16]) -> Vec<&'a [u16]> {
     debug_assert!(
@@ -163,7 +163,8 @@ pub fn hash_semilla(semilla: &Text) -> u32 {
     })
 }
 
-/// Fisher-Yates con mulberry32. No toca la entrada. D97: la permutación sale de verificado::barajar_indices.
+/// Fisher-Yates con mulberry32. No toca la entrada. D97: la permutación sale de verificado::barajar_indices,
+/// demostrada con Verus.
 // shortcut: barajar_indices pide menos de 2^21 elementos (se baraja el pool o sus respuestas, 10 como mucho); con
 // más, el orden dejaría de ser el de la Unity.
 pub fn barajar<T: Clone>(items: &[T], semilla: u32) -> Vec<T> {

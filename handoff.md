@@ -17,12 +17,11 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
   - Siete respuestas y seis revisiones: con «Seguir sin Consensus», el prompt del integrador se arma, y la respuesta de MiniMax queda en el registro y no llega al integrador.
   - Siete respuestas y siete revisiones: el prompt del integrador no se arma («no está en el pool de investigadores»). Queda abandonar la ronda, o terminarla antes de actualizar.
 
-## La lógica central, con pruebas normales (2027-01-01, PR 7)
+## Verus, solo al demostrar (2026-12-31, PR 7)
 
-- crates/verificado queda sin dependencias ni trabajo propio en el CI, que pasa de cinco checks a cuatro (ADR-0015).
-- Antes de fusionar el PR 7 hay que quitar de la regla de main el quinto check, el que ya no existe. Los demás PR siguen pasando sin él.
-- Las comprobaciones del motor y de las licencias están ahora en `names`.
-- Cargo.lock y crates/app/src/licencias.txt nombran todavía seis bibliotecas de esa herramienta, que trae ChatCOG v0.1.1. Se van solas al subir el tag que las quite: `cargo update -p chatcog` y `bash scripts/licencias.sh > crates/app/src/licencias.txt`.
+- crates/verificado ya no trae vstd a la app: es opcional y la enciende solo el CI, con `--features verificado/verus` (ADR-0015). Comprobación: `perl scripts/check_verus.pl`.
+- La app sigue compilando vstd por ChatCOG v0.1.1: `cargo tree -p app --target x86_64-pc-windows-msvc -i vstd`. Cuando ChatCOG publique la versión que lo quita, el PR que suba el tag regenera crates/app/src/licencias.txt.
+- Va sin fusionar, después de que Juan mueva sus carpetas, junto con el PR 6.
 
 ## Lo que va en un PR posterior (D128)
 

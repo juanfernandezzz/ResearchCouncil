@@ -10,7 +10,7 @@ El núcleo es síncrono y su Puerta no se puede mover entre hilos. Armar el info
 
 ## Decisión
 
-1. Crates. El motor (ChatCOG) maneja las páginas y coordina varios paneles; nucleo decide la ronda; app es el binario con Slint. informe-pdf arma el PDF, verificacion comprueba las URL y verificado tiene la lógica que decide el anonimato y los roles, sin dependencias.
+1. Crates. El motor (ChatCOG) maneja las páginas y coordina varios paneles; nucleo decide la ronda; app es el binario con Slint. informe-pdf arma el PDF, verificacion comprueba las URL y verificado tiene la lógica demostrada con Verus.
 2. Hilos. La Puerta se crea y vive en un hilo propio del núcleo, que recibe órdenes por un canal y responde. Cada acción de la persona (pegar, capturar, armar) es una tarea async en el hilo de la interfaz, que espera a los paneles y al núcleo sin bloquear el dibujo. Sin tokio.
 3. Páginas de prueba como datos: están en tests/paginas/ y se sirven como páginas locales.
 4. Pruebas internas como criterio. -autoprueba, -pruebainterfaz y -pruebaronda viajan dentro del ejecutable y verifican cada cambio.

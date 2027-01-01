@@ -473,7 +473,7 @@ pub fn guardar_con(
 }
 
 /// RON-003 e INV-RON-001: todos, en su orden, menos los roles.
-/// D97 (PART-062 AC3): los índices los elige verificado::libres.
+/// D97 (PART-062 AC3): los índices los elige verificado::libres, demostrada con Verus.
 pub fn pool_de_investigadores(todos: &[&str], roles: &RolesElegidos) -> Vec<String> {
     let verificadores = roles.verificadores();
     let ocupado: Vec<bool> = todos

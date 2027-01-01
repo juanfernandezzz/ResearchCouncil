@@ -191,7 +191,7 @@ Lote 3, paso 9. Con una copia de esa ronda, la versión nueva abre en la revisi�
 
 ### Lote 4 · el motor en v0.1.1
 
-El tag apunta a `08a6ac1409fa2563f8635f6f13d9e60abd1a7d60` (`git ls-remote --tags`). Frente a `83939d7` solo cambian specs.json, en lo de Consensus, y una prueba. En Cargo.lock cambian solo las dos líneas del motor, y las licencias no cambian.
+El tag apunta a `08a6ac1409fa2563f8635f6f13d9e60abd1a7d60` (`git ls-remote --tags`). Frente a `83939d7` solo cambian specs.json, en lo de Consensus, y una prueba. En Cargo.lock cambian solo las dos líneas del motor, vstd es la misma y las licencias no cambian.
 
 La página de prueba responde ahora como la real, con un `<article>` y la clase `prose`. En Chromium, con el guion de pruebaronda y la lectura del motor, dos respuestas seguidas. Resumen de la salida; el programa que lo corre quedó fuera del repo:
 

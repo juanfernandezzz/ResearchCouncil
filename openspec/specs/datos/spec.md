@@ -10,7 +10,7 @@ Propósito: que la app nueva use los mismos datos que la app anterior, sin reesc
 - Qué hace: lo que describe cada página (selectores, direcciones, límites y formatos de adjuntos) es el specs.json de ChatCOG, y lo fija el tag de la dependencia. Lo que solo le importa a la ronda (clase, términos, dominios y si entra en ella) está en datos/proveedores.json.
 - Condición y resultado observable: `cargo metadata --locked` pasa, y cada proveedor de datos/proveedores.json existe en el specs.json del motor.
 - Fuente: Cargo.toml ; datos/proveedores.json ; crates/nucleo/src/datos.rs
-- Prueba: CI, trabajo `names`, paso «el motor sale de su tag» ; pruebas de `datos`
+- Prueba: CI, trabajo `verus`, paso «el motor sale de su tag» ; pruebas de `datos`
 - Plataforma: ambas
 
 ### DAT-002 · Literales de los prompts idénticos

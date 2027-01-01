@@ -9,3 +9,6 @@ publish.workspace = true
 nucleo = { path = "../nucleo" }
 # Sin las funciones por defecto: ni cookies ni compresión; el cuerpo no se lee.
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+
+[lints]
+workspace = true
