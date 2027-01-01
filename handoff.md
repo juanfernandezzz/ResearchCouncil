@@ -59,5 +59,7 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - `aviso-captura` lleva la etapa en que se guardó la respuesta, no la que se ve. Con otra etapa, la recaptura limpia no quita el aviso del informe.
 - `mostrar_rol` espera si la página de ese puesto se está abriendo (`Ronda.abriendo`): navegar antes corta la primera carga y deja un falso «no se pudo abrir».
 - El pegado sigue de a uno con el panel al frente; solo las conversaciones nuevas se abren a la vez.
-- Falta en el CI: pruebaronda, pruebainterfaz, las pruebas de `instancia.rs` y el tiempo contra la versión anterior.
+- PART-093 medido en el CI: bench/resultados/pegado-93.json. Para volver a medir, el flujo está en `.github/workflows/medir.yml` del commit `eef3034`.
+- El PR 9 se fusiona con un commit de fusión: con squash, el PR 8 choca en nueve archivos.
+- Una página que no queda vacía frena hasta 60 s a las que siguen, como antes: se pega en orden.
 - Falta en el PC: tiempo y memoria con páginas reales, abrir la app dos veces, y qué proveedores dejan saber que la página sigue escribiendo.

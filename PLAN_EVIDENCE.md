@@ -331,8 +331,19 @@ izquierda: P1|https://www.Ejemplo.org/a/   P2|http://ejemplo.org/a
 derecha:   P1,P2|https://www.Ejemplo.org/a/
 ```
 
-Las de la interfaz tienen tres pruebas nuevas en pruebaronda, todavía sin rojo ni verde: «el aviso de una recaptura es de la etapa de su respuesta», «recapturar el integrador a medio escribir se avisa hasta recapturar» y «la página de un puesto que se está abriendo se espera». No tienen prueba propia: capturar sin ronda a medio escribir y una lectura bajo el umbral con la página escribiendo.
+Las de la interfaz tienen tres pruebas nuevas en pruebaronda, en verde en el CI y sin rojo visto: «el aviso de una recaptura es de la etapa de su respuesta», «recapturar el integrador a medio escribir se avisa hasta recapturar» y «la página de un puesto que se está abriendo se espera». No tienen prueba propia: capturar sin ronda a medio escribir y una lectura bajo el umbral con la página escribiendo.
 
 Verde, después de corregir: nucleo sin privilegios de root, 310 pasan, 0 fallan, 4 ignoradas. `cargo fmt --check` sin diferencias. clippy de la app para Windows sin avisos. `check_names.pl`: 0 places with the former name.
 
-Sin medir: el tiempo y la memoria de PART-093 contra la versión anterior.
+CI de `eef3034`: los cinco checks en verde; pruebaronda, `Resultado: 188/188` en debug y en release. Antes fallaron dos pruebas anteriores, por la prueba y no por la app: «avisos al capturar» contaba también los avisos que dejan las pruebas nuevas, y «mostrar los paneles de los operadores» miraba cuál estaba al frente antes de que cargara el primero.
+
+PART-093 contra la versión anterior: pegar la revisión de pares en los siete paneles, mediana y rango de 8 corridas por versión en GitHub Actions (bench/resultados/pegado-93.json).
+
+| Página | | `4334b11` | `eef3034` |
+|---|---|---|---|
+| Carga al instante | Tiempo | 11,7 s (11,6 a 11,8) | 7,8 s (7,8 a 8,0) |
+| | Memoria, pico | 417 MB (414 a 422) | 415 MB (411 a 427) |
+| Tarda 2 s y retiene 50 MB | Tiempo | 24,6 s (24,6 a 24,8) | 7,8 s (7,8 a 8,0) |
+| | Memoria, pico | 1.322 MB (1.318 a 1.326) | 1.326 MB (1.313 a 1.333) |
+
+Una primera medición se descartó: incluía los 60 s que se espera a la página que la prueba ensucia a propósito. Los 2 s son una espera simulada, sin red ni CPU: con páginas reales, que compiten por las dos, la ganancia puede ser menor. Eso queda para el PC de Juan.

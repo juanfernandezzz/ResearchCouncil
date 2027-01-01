@@ -1,0 +1,36 @@
+{
+  "parte": "PART-093",
+  "fecha": "2027-01-01",
+  "que": "pegar la revisión de pares en los siete paneles: desde que se arma hasta el séptimo «pegado» del registro",
+  "donde": "GitHub Actions, windows-latest, 4 núcleos; release del repo; un proceso nuevo por corrida, alternando las versiones; páginas de prueba, sin la que falla a propósito. Corrida 53107828933; el flujo está en .github/workflows/medir.yml del commit eef3034",
+  "versiones": {
+    "antes": "4334b11",
+    "ahora": "eef3034"
+  },
+  "unidad": {
+    "ms": "ms",
+    "mb_pico": "MB privados de la app y sus procesos de WebView2, el mayor durante el pegado"
+  },
+  "local": {
+    "pagina": "la página carga al instante",
+    "antes": {
+      "ms": [11617, 11738, 11651, 11754, 11768, 11684, 11605, 11760],
+      "mb_pico": [422, 418, 414, 417, 417, 417, 416, 420]
+    },
+    "ahora": {
+      "ms": [7803, 7817, 7810, 7857, 7773, 7849, 7836, 7951],
+      "mb_pico": [415, 415, 411, 427, 411, 422, 416, 415]
+    }
+  },
+  "lenta": {
+    "pagina": "el compositor aparece a los 2 s y la página retiene 50 MB: una espera simulada, sin red ni CPU",
+    "antes": {
+      "ms": [24682, 24784, 24776, 24583, 24617, 24605, 24786, 24553],
+      "mb_pico": [1326, 1318, 1324, 1325, 1321, 1319, 1322, 1322]
+    },
+    "ahora": {
+      "ms": [7849, 7774, 7836, 7820, 7792, 8035, 7819, 7787],
+      "mb_pico": [1333, 1328, 1329, 1332, 1322, 1318, 1324, 1313]
+    }
+  }
+}
