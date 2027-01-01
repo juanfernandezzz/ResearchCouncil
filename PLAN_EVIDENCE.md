@@ -328,3 +328,13 @@ Revisión independiente, dos fallas corregidas, con el árbol del lector en siet
 textos sueltos que la fila ya dice    antes 0    rediseño 28    corregido 0
 «Distribución» con texto al 200 %     la punta tapaba el nombre; ahora dice «Distribución…»
 ```
+
+CI de `4873cbd` (corrida 53097789650): una falla, en `pruebaronda`, «el logo de la Ayuda mide 320 × 64»: `None`. El texto de la Ayuda, ahora de 760 px de ancho, ocupa más renglones y el logo baja de la ventana, donde el lector no lo ve sin desplazarse:
+
+```
+                 ventana de 800    ventana de 4000
+antes   y=795    no se ve          320 × 64
+ahora   y=958    no se ve          320 × 64
+```
+
+El logo no cambió. La prueba alarga la ventana antes de buscarlo, como ya hace `pruebainterfaz` con la Ayuda, y sigue pidiendo lo mismo.

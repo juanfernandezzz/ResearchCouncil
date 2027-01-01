@@ -5108,9 +5108,15 @@ async fn teclado_y_lector(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Stri
     );
 
     // PART-044 (C6): el logo arriba de la versión, 320 × 64, con su nombre para el lector.
+    // El lector solo ve lo que cabe en la ventana, y el logo está más abajo: se alarga, como en pruebainterfaz.
+    let antes = ui.window().size();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 4000.0));
     ui.invoke_ir("ayuda".into());
     esperar(700).await;
     let nodos = vistos(w).await?;
+    ui.window().set_size(antes);
+    esperar(400).await;
     let (ancho, alto) = (
         (320.0 * escala).round() as i32,
         (64.0 * escala).round() as i32,
