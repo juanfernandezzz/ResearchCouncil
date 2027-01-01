@@ -37,7 +37,7 @@ ResearchCouncil es un consejo de modelos de IA que investigan en las páginas we
 - El motor es ChatCOG, github.com/juanfernandezzz/ChatCOG, fijado a un tag en Cargo.toml. Si cualquier app sobre el motor lo necesitaría igual, va allá; si solo esta lo usa, va aquí.
 - La app lee, escribe y envía en una página solo a través de Gateway, y llama a confirmed_by_person solo desde «Sí, enviar».
 - Para probar un cambio del motor antes de publicarlo, crea `.cargo/config.toml` con esta línea y bórralo al terminar. Git lo ignora, gates.ps1 avisa si está, y la advertencia de Cargo («path override») es la esperada:
-  `paths = ["C:/cc-cog/crates/chatcog", "C:/cc-cog/crates/chatcog-verified"]`
+  `paths = ["C:/Proyectos/ChatCOG/crates/chatcog", "C:/Proyectos/ChatCOG/crates/chatcog-verified"]`
 - main usa siempre un tag publicado. Mientras una versión del motor no lo tiene, una rama puede apuntar a su commit con `rev`; antes del merge vuelve a un tag. Para cambiar de versión: el tag en Cargo.toml, `cargo update -p chatcog` y `bash scripts/licencias.sh > crates/app/src/licencias.txt`. Si esa versión trae otra vstd, crates/verificado y el trabajo `verus` del CI suben en el mismo PR.
 
 ## Evidencia
@@ -47,7 +47,7 @@ Mandan `superpowers:verification-before-completion` y `mattpocock-skills:diagnos
 ## Comprobaciones
 
 - El CI tiene cinco checks, y main los exige: `verus`, `rapido`, `interfaz`, `release` y `names`. `scripts/gates.ps1` corre los mismos comandos que `rapido`, `interfaz` y `release`.
-- `verus` corre antes de compilar. En crates/verificado no hay assume, admit ni external_body.
+- `verus` corre antes de compilar. En crates/verificado no hay assume, admit ni external_body. Sus funciones son Rust normal con `verus_spec`, y ese crate no le lleva nada de Verus a la app (ADR-0015): lo vigila `perl scripts/check_verus.pl`.
 - Un gate no pierde comprobaciones; cambiar cuándo corre es una decisión registrada. Todo gate nuevo se muestra primero en rojo y después en verde.
 - En la máquina de Juan: solo `cargo check` y `cargo test -p <crate>` acotados, una compilación a la vez, con `CARGO_TARGET_DIR=C:\cc-target\rc`; nunca `cargo build --release`. clippy, `cargo test --workspace`, las pruebas de interfaz y Verus se confirman en el CI. El binario release sale del CI con `gh run download` (artefacto ResearchCouncil-exe).
 - En la nube: fmt, clippy y `cargo test` de nucleo, informe-pdf y verificacion, antes de subir. crates/app compila solo para Windows: lo confirma el CI.
@@ -88,6 +88,6 @@ Falta una credencial o una cuenta; la acción es irreversible; un hook o un gate
 
 ## Idioma y entorno
 
-Español latino neutro, con «tú». Los números de parte (PART-n) y de decisión (D-n) que aparecen en los comentarios vienen del registro del proyecto en Claude.ai. En la máquina de Juan, este repo vive en C:\cc-rc y el del motor en C:\cc-cog, sin tildes en la ruta.
+Español latino neutro, con «tú». Los números de parte (PART-n) y de decisión (D-n) que aparecen en los comentarios vienen del registro del proyecto en Claude.ai. En la máquina de Juan, este repo vive en C:\Proyectos\ResearchCouncil y el del motor en C:\Proyectos\ChatCOG, sin tildes en la ruta.
 
 Ficha del agente, confirmada en cada lote. En los dos lados: Claude Code 2.1.358; lee CLAUDE.md, que apunta a este archivo; skills y plugins de la cuenta de Claude de Juan; Revisor, un subagente con contexto limpio. En la máquina de Juan, por Claude Desktop: Windows y Git for Windows; guardas git-guardrails y GateGuard; context-mode; agent-desktop; gh autenticado; es lenta, así que lo pesado corre en el CI. En la nube: Linux, sin los hooks del repo ni context-mode; GitHub pasa por un proxy que no deja subir tags, borrar ramas ni usar `gh pr`.

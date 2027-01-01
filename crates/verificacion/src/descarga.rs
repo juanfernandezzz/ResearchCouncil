@@ -2,12 +2,51 @@
 //! verificadores (proxy del sistema, sin cookies), como el HttpClient de Actualizador.cs.
 
 use crate::{HttpSinCookies, proxy_para};
+use nucleo::{actualizacion, archivos};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+/// PART-078: por qué no quedó un instalador que se pueda abrir.
+#[derive(Debug, PartialEq)]
+pub enum Falla {
+    /// Sin red, sin la huella o con la descarga cortada.
+    SinDescarga(String),
+    /// Llegó entero, pero no es el que se publicó.
+    NoCoincide,
+}
+
 impl HttpSinCookies {
+    /// PART-078 (ARR-009): la huella primero y después el archivo; solo da Ok si el sha256 de lo que quedó en el
+    /// disco es el publicado. Si no coincide, lo borra.
+    pub fn descargar_comprobado(
+        &self,
+        url: &str,
+        url_huella: &str,
+        destino: &Path,
+        tiempo: Duration,
+        avance: impl FnMut(u64, u64),
+    ) -> Result<(), Falla> {
+        let publicada = self
+            .texto(url_huella, tiempo)
+            .and_then(|t| actualizacion::huella(&t))
+            .ok_or_else(|| Falla::SinDescarga("no se pudo leer la huella publicada".into()))?;
+        let r = self
+            .descargar(url, destino, tiempo, avance)
+            .and_then(|()| std::fs::read(destino).map_err(|e| e.to_string()))
+            .map_err(Falla::SinDescarga)
+            .and_then(|bytes| {
+                (archivos::sha256_hex(&bytes) == publicada)
+                    .then_some(())
+                    .ok_or(Falla::NoCoincide)
+            });
+        if r.is_err() {
+            let _ = std::fs::remove_file(destino);
+        }
+        r
+    }
+
     /// GET que solo da el cuerpo de un 2xx; cualquier otra cosa es un error con su motivo.
     fn pedir_cuerpo(
         &self,
@@ -159,5 +198,81 @@ mod pruebas {
         let r = http().descargar(&format!("{base}/i.exe"), &d.join("i.exe"), SEG, |_, _| {});
         assert!(r.is_err(), "{r:?}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un servidor con dos archivos: el instalador en /i.exe y su huella en /sha256.txt. `pedidos` anota las rutas.
+    fn release(huella: Option<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let escucha = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", escucha.local_addr().unwrap());
+        let pedidos = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let anotar = pedidos.clone();
+        std::thread::spawn(move || {
+            for mut c in escucha.incoming().flatten() {
+                let mut lector = BufReader::new(c.try_clone().unwrap());
+                let mut primera = String::new();
+                let _ = lector.read_line(&mut primera);
+                let ruta = primera.split(' ').nth(1).unwrap_or("").to_string();
+                let mut linea = String::new();
+                while lector.read_line(&mut linea).is_ok_and(|n| n > 2) {
+                    linea.clear();
+                }
+                let (estado, cuerpo) = match (ruta.as_str(), &huella) {
+                    ("/i.exe", _) => ("200 OK", "0123456789".to_string()),
+                    (_, Some(h)) => ("200 OK", h.clone()),
+                    _ => ("404 Not Found", String::new()),
+                };
+                anotar.lock().unwrap().push(ruta);
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 {estado}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",
+                    cuerpo.len()
+                );
+            }
+        });
+        (base, pedidos)
+    }
+
+    fn bajar(nombre: &str, huella: Option<&str>) -> (Result<(), Falla>, bool, Vec<String>) {
+        let (base, pedidos) = release(huella.map(str::to_string));
+        let d = carpeta(nombre);
+        let destino = d.join("i.exe");
+        let r = http().descargar_comprobado(
+            &format!("{base}/i.exe"),
+            &format!("{base}/sha256.txt"),
+            &destino,
+            SEG,
+            |_, _| {},
+        );
+        let quedo = destino.exists();
+        let _ = std::fs::remove_dir_all(&d);
+        let vistos = pedidos.lock().unwrap().clone();
+        (r, quedo, vistos)
+    }
+
+    // El sha256 de «0123456789», como lo escribe Get-FileHash.
+    const HUELLA: &str = "84D89877F0D4041EFB6BF91A16F0248F2FD573E6AF05C19F96BEDB9F882F7882";
+
+    // PART-078 (ARR-009): solo queda para abrir el instalador que se publicó.
+    #[test]
+    fn el_instalador_publicado_queda_para_abrirlo() {
+        let (r, quedo, _) = bajar("huella-buena", Some(HUELLA));
+        assert_eq!((r, quedo), (Ok(()), true));
+    }
+
+    #[test]
+    fn un_instalador_que_no_es_el_publicado_se_borra() {
+        let otra = HUELLA.replace('8', "9");
+        let (r, quedo, _) = bajar("huella-otra", Some(&otra));
+        assert_eq!((r, quedo), (Err(Falla::NoCoincide), false));
+    }
+
+    #[test]
+    fn sin_la_huella_publicada_no_se_baja_nada() {
+        for huella in [None, Some("<html>error</html>")] {
+            let (r, quedo, vistos) = bajar("sin-huella", huella);
+            assert!(matches!(r, Err(Falla::SinDescarga(_))), "{r:?}");
+            assert!(!quedo);
+            assert_eq!(vistos, ["/sha256.txt"]);
+        }
     }
 }

@@ -859,6 +859,10 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <string> texto-abrir;
         in property <bool> puede-abrir;
         in property <string> como-copiar;
+        in property <string> texto-respaldar;
+        in property <string> respaldo-estado;
+        in property <bool> respaldo-problema;
+        callback guardar();
         callback entrar(string);
         callback volver();
         callback comprobar();
@@ -866,6 +870,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         callback apariencia-elegida();
         callback copiar-ruta();
         callback abrir-carpeta();
+        callback respaldar();
 
         // ----- Pantalla de inicio (RON-023 a RON-026); los textos los pone la interfaz desde nucleo::inicio
         in property <string> flujo-nombre;
@@ -1405,6 +1410,19 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                         alignment: start;
                                         Boton { text: root.texto-copiar; clicked => { root.copiar-ruta(); } }
                                         if root.puede-abrir : Boton { text: root.texto-abrir; clicked => { root.abrir-carpeta(); } }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        Boton { text: root.texto-respaldar; clicked => { root.respaldar(); } }
+                                    }
+                                    Parrafo {
+                                        visible: self.text != "";
+                                        height: self.text != "" ? self.preferred-height : 0px;
+                                        text: root.respaldo-estado;
+                                        color: root.respaldo-problema ? Tono.problema : Palette.foreground;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                        accessible-live-region: polite;
                                     }
                                     Secundario { text: root.como-copiar; }
                                     if root.mensaje != "" : Parrafo { text: root.mensaje; color: root.mensaje-problema ? Tono.problema : Palette.foreground; }

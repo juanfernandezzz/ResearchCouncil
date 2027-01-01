@@ -14,6 +14,7 @@ pub mod parseos;
 pub mod prompts;
 pub mod puerta;
 pub mod registro;
+pub mod respaldo;
 pub mod revision_pares;
 pub mod ronda;
 pub mod urls;

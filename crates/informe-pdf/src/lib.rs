@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::foundations::{Bytes, Datetime};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -350,8 +351,18 @@ fn escribir_sin_parcial(
     ruta: &Path,
     escribir: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    // shortcut: un temporal por proceso y carpeta; si se arman dos PDF a la vez en una carpeta, sumarle un contador.
-    let temporal = ruta.with_file_name(format!("~{}.tmp", std::process::id()));
+    // PART-079: con contador, porque la carpeta del informe arma varios PDF a la vez.
+    static CONTADOR: AtomicU32 = AtomicU32::new(0);
+    let n = CONTADOR.fetch_add(1, Ordering::Relaxed);
+    let temporal = ruta.with_file_name(format!("~{}-{n}.tmp", std::process::id()));
+    escribir_por(&temporal, ruta, escribir)
+}
+
+fn escribir_por(
+    temporal: &Path,
+    ruta: &Path,
+    escribir: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
     let mut creado = false;
     let resultado = (|| {
         if ruta.exists() {
@@ -360,22 +371,22 @@ fn escribir_sin_parcial(
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temporal)?;
+            .open(temporal)?;
         creado = true;
         escribir(&mut f)?;
         f.sync_all()?;
         drop(f);
-        match std::fs::hard_link(&temporal, ruta) {
+        match std::fs::hard_link(temporal, ruta) {
             // Un volumen sin enlaces duros (FAT, exFAT): se renombra, que ahí es lo más cercano.
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists && !ruta.exists() => {
-                std::fs::rename(&temporal, ruta)
+                std::fs::rename(temporal, ruta)
             }
             r => r,
         }
     })();
     // Solo el temporal propio: el de otra escritura en curso no se toca.
     if creado {
-        let _ = std::fs::remove_file(&temporal);
+        let _ = std::fs::remove_file(temporal);
     }
     resultado.map_err(|e| format!("{}: {e}", ruta.display()))
 }
@@ -924,15 +935,30 @@ mod pruebas {
         );
     }
 
+    // PART-079: la carpeta del informe arma varios PDF a la vez; las dos escrituras están abiertas al mismo tiempo.
+    #[test]
+    fn informe_dos_pdf_a_la_vez_en_una_carpeta_no_se_estorban() {
+        let d = carpeta("a-la-vez");
+        let r = escribir_sin_parcial(&d.join("a.pdf"), |f| {
+            escribir_sin_parcial(&d.join("b.pdf"), |g| g.write_all(b"%PDF-b"))
+                .map_err(std::io::Error::other)?;
+            f.write_all(b"%PDF-a")
+        });
+        assert_eq!(r, Ok(()));
+        assert_eq!(std::fs::read(d.join("a.pdf")).unwrap(), b"%PDF-a");
+        assert_eq!(std::fs::read(d.join("b.pdf")).unwrap(), b"%PDF-b");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2, "sin temporales");
+    }
+
     // Revisión PART-009: el temporal de otra escritura en curso no se borra.
     #[test]
     fn informe_el_temporal_de_otra_escritura_no_se_borra() {
         let d = carpeta("temporal-ajeno");
-        let ajeno = d.join(format!("~{}.tmp", std::process::id()));
+        let ajeno = d.join("~ajeno.tmp");
         std::fs::write(&ajeno, b"en curso").unwrap();
         std::fs::write(d.join("a.pdf"), b"viejo").unwrap();
-        assert!(escribir_sin_parcial(&d.join("a.pdf"), |_| Ok(())).is_err());
-        assert!(escribir_sin_parcial(&d.join("b.pdf"), |_| Ok(())).is_err());
+        assert!(escribir_por(&ajeno, &d.join("a.pdf"), |_| Ok(())).is_err());
+        assert!(escribir_por(&ajeno, &d.join("b.pdf"), |_| Ok(())).is_err());
         assert_eq!(std::fs::read(&ajeno).unwrap(), b"en curso");
         assert!(!d.join("b.pdf").exists());
     }

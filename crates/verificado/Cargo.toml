@@ -7,8 +7,12 @@ publish.workspace = true
 
 # D97: la lógica central que decide el anonimato y los roles, demostrada con Verus en el CI (cargo verus verify).
 # vstd va fijada a la release de Verus del trabajo «verus» de ci.yml (release/0.2026.12.20.7c69201).
+# Es opcional: solo el CI enciende la función «verus». La app compila las mismas funciones sin nada de Verus.
 [dependencies]
-vstd = "=0.0.0-2026-12-20-0236"
+vstd = { version = "=0.0.0-2026-12-20-0236", optional = true }
+
+[features]
+verus = ["dep:vstd"]
 
 [package.metadata.verus]
 verify = true

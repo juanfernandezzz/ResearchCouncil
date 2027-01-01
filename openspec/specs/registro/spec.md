@@ -132,6 +132,13 @@ Propósito: guardar cada hecho de la investigación en un archivo JSONL por conv
 - Prueba: automática — nucleo (el_informe_cierra_la_ronda_una_sola_vez)
 - Plataforma: ambas
 
+### REG-019 · Un registro con líneas ilegibles se dice (PART-091)
+- Qué hace: al abrir la app y en «Condiciones de la ronda» dice cuántas líneas del registro no se pueden leer, cuál es la primera y en qué archivo están. Si la única es la última, dice que quedó a medio escribir. No cambia el archivo.
+- Condición y resultado observable: con un registro sano no dice nada.
+- Fuente: mejora 4, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/nucleo/src/puerta.rs (una_linea_ilegible_del_registro_se_dice_en_la_app_y_en_el_informe)
+- Plataforma: ambas
+
 ## Invariantes
 
 ### INV-REG-001 · El registro nunca se reescribe

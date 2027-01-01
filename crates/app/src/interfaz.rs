@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,6 +18,7 @@ use nucleo::ajustes::{self, Apariencia};
 use nucleo::datos;
 use nucleo::inicio::{self, Grupo, Movimiento, Reparto};
 use nucleo::puerta::{self, Paso, RevisionPares, Situacion, con_miles};
+use nucleo::respaldo;
 use nucleo::ronda::{self, RolesElegidos};
 use slint::{
     ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -110,6 +112,9 @@ pub struct Ronda {
     /// PART-053 (AC5): el aviso de los archivos de las respuestas que no pasaron a cada panel en su último pegado.
     aviso_adjuntos: RefCell<HashMap<String, String>>,
     pub(crate) falla_al_abrir: RefCell<HashMap<String, String>>,
+    /// ESC-021: los puestos cuya página se está abriendo. Navegar en ella antes corta esa primera carga y deja un falso
+    /// «no se pudo abrir».
+    pub(crate) abriendo: RefCell<HashSet<String>>,
     /// ESC-008: la ronda que ya vio el aviso de la revisión de pares y la vía que se eligió en él.
     aviso_revision_pares: RefCell<Option<String>>,
     revision_pares_por_texto: Cell<bool>,
@@ -120,6 +125,8 @@ pub struct Ronda {
     /// ESC-016 y ESC-017: por qué no se envió; la cabecera lo dice mientras el panel siga pegado sin enviar.
     /// Ok: el texto de uno de los estados de enviar.js; Err: el error del panel o del script.
     falla_envio: RefCell<HashMap<String, Result<&'static str, String>>>,
+    /// CAP-020: los paneles cuya última captura llegó con la página escribiendo; hasta recapturar o pegar otra vez.
+    a_medio_escribir: RefCell<HashSet<String>>,
     /// La etapa del último refresco: los menús y la lista la usan sin esperar a la Puerta.
     etapa: Cell<&'static str>,
     /// Lo último que dijo la Puerta: los menús se arman con esto, sin esperarla.
@@ -313,6 +320,9 @@ pub struct Interfaz {
     pub sucios: RefCell<HashSet<String>>,
     /// INF-013: en -pruebaronda la carpeta no se abre en el explorador: se anota aquí.
     pub carpeta_abierta: RefCell<Option<PathBuf>>,
+    /// AJU-011: en -pruebaronda, dónde va el respaldo en vez de abrir el selector.
+    pub destino_respaldo: RefCell<Option<PathBuf>>,
+    respaldando: Cell<bool>,
     /// PART-040 (F): quién pidió seleccionar (clic, Enter, Espacio, F1, F2); solo lo lee el diagnóstico.
     origen: Cell<&'static str>,
 }
@@ -570,6 +580,18 @@ fn fijar_escala(texto: i64) {
     unsafe { std::env::set_var("SLINT_SCALE_FACTOR", escala.to_string()) };
 }
 
+/// INF-019: con qué se arma el informe. La versión del motor es la de licencias.txt, que el CI compara con Cargo.lock.
+pub fn version_y_motor() -> String {
+    let motor = LICENCIAS
+        .lines()
+        .find_map(|l| l.strip_prefix("chatcog ")?.split('|').next())
+        .unwrap_or("sin versión registrada");
+    format!(
+        "ResearchCouncil {} y el motor ChatCOG {motor}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// IFZ-016: «ResearchCouncil, versión {v}.» y el aviso si las specs vienen de la carpeta de datos (ARR-004).
 pub fn texto_de_version(specs_calientes: bool) -> String {
     format!(
@@ -593,6 +615,49 @@ pub fn texto_de_licencias() -> String {
         t.push('\n');
     }
     t
+}
+
+fn seguia_escribiendo(id: &str) -> String {
+    format!(
+        "La página de {} seguía escribiendo cuando se capturó. Cuando termine, vuelve a capturarla.",
+        provider_name(id)
+    )
+}
+
+/// PART-033 y CAP-020: lo que una lectura deja para avisar. Sin dato de si la página escribía no se avisa. Una lectura
+/// bajo el umbral no se guarda como respuesta: la que ya estaba guardada conserva su aviso.
+fn aviso_de_captura(r: &Ronda, id: &str, l: &chatcog::Reading) -> Option<puerta::AvisoCaptura> {
+    if l.problem.is_some() {
+        return None;
+    }
+    let corta = l.text.len_utf16() < puerta::UMBRAL_LECTURA_MINIMO;
+    let mut a_medias = r.a_medio_escribir.borrow_mut();
+    if !corta && l.generating == Some(true) {
+        a_medias.insert(id.into());
+    } else if !corta {
+        a_medias.remove(id);
+    }
+    let aviso = puerta::AvisoCaptura {
+        proveedor: id.into(),
+        mensajes: l.user_messages,
+        enlace: l.download_link,
+        escribiendo: a_medias.contains(id),
+    };
+    (!corta || aviso.hay_que_avisar()).then_some(aviso)
+}
+
+/// El error, o None si quedaron anotados.
+async fn anotar_avisos(
+    r: &Ronda,
+    etapa: &'static str,
+    avisos: Vec<puerta::AvisoCaptura>,
+) -> Option<String> {
+    r.nucleo
+        .pedir(move |p| p.registrar_avisos_captura(etapa, &avisos))
+        .await
+        .and_then(|x| x.map_err(|e| e.to_string()))
+        .err()
+        .map(|e| format!("No se pudo registrar el aviso de la captura: {e}"))
 }
 
 impl Interfaz {
@@ -642,6 +707,8 @@ impl Interfaz {
             acciones_menu: RefCell::default(),
             sucios: RefCell::default(),
             carpeta_abierta: RefCell::default(),
+            destino_respaldo: RefCell::default(),
+            respaldando: Cell::new(false),
             origen: Cell::new("otro"),
             apariencia: Cell::new(apariencia),
             orden: RefCell::new(ajustes::leer_orden(archivo_apariencia.as_deref())),
@@ -693,6 +760,7 @@ impl Interfaz {
         ui.set_ruta_datos(texto(&i.datos.display().to_string()));
         ui.set_texto_copiar(texto(ajustes::COPIAR_LA_RUTA));
         ui.set_texto_abrir(texto(ajustes::ABRIR_LA_CARPETA));
+        ui.set_texto_respaldar(texto(respaldo::BOTON));
         ui.set_puede_abrir(ajustes::se_puede_abrir_la_carpeta(false));
         ui.set_version(texto(&texto_de_version(calientes.is_some())));
         ui.set_licencias(texto(&texto_de_licencias()));
@@ -753,6 +821,10 @@ impl Interfaz {
                 x.ui.set_mensaje(texto(&e));
                 x.ui.set_mensaje_problema(true);
             }
+        });
+        al!(on_respaldar, |x| {
+            let x = x.clone();
+            let _ = slint::spawn_local(async move { x.respaldar().await });
         });
         al!(on_abrir_informe, |x, carpeta: SharedString| x
             .abrir_carpeta(Path::new(carpeta.as_str())));
@@ -1113,6 +1185,49 @@ impl Interfaz {
         }
         self.ubicar_ronda();
         self.ubicar_cuenta();
+    }
+
+    /// AJU-011: elegir la carpeta y copiar van en un hilo propio: la ventana sigue respondiendo, y el núcleo también.
+    async fn respaldar(&self) {
+        // Un doble clic no abre dos selectores.
+        if self.respaldando.replace(true) {
+            return;
+        }
+        let (enviar, respuesta) = chatcog::channel();
+        let ui = self.ui.as_weak();
+        let datos = self.datos.clone();
+        let fijo = self.destino_respaldo.borrow().clone();
+        let duena = crate::lector::hwnd_de(self.ui.window());
+        std::thread::spawn(move || {
+            let elegida = match fijo {
+                Some(d) => Ok(Some(d)),
+                None => crate::selector::elegir_carpeta(respaldo::TITULO_SELECTOR, duena),
+            };
+            let r = match elegida {
+                Ok(None) => return enviar.send(None),
+                Err(e) => Err(format!("No se pudo hacer el respaldo: {e}")),
+                Ok(Some(destino)) => {
+                    let _ = ui.upgrade_in_event_loop(|ui| {
+                        ui.set_respaldo_problema(false);
+                        ui.set_respaldo_estado(texto(respaldo::COPIANDO));
+                    });
+                    let sello = crate::ahora_local().replace(':', "");
+                    respaldo::respaldar(&datos, &destino, &sello)
+                }
+            };
+            enviar.send(Some(r));
+        });
+        let r = respuesta
+            .await
+            .en_texto()
+            .unwrap_or_else(|e| Some(Err(format!("No se pudo hacer el respaldo: {e}"))));
+        self.respaldando.set(false);
+        // Cancelar el selector no cambia nada.
+        if let Some(r) = r {
+            let (dicho, problema) = respaldo::resultado(&r);
+            self.ui.set_respaldo_problema(problema);
+            self.ui.set_respaldo_estado(texto(&dicho));
+        }
     }
 
     /// IFZ-014: las rondas de este aparato, la más nueva primero.
@@ -1582,6 +1697,19 @@ impl Interfaz {
                 // Si el registro no se pudo leer, la Ronda dice por qué.
                 x.entrar_a_la_ronda(&r, false).await;
             }
+            // REG-019: las líneas ilegibles se dicen al abrir, no solo en el informe.
+            let aviso = match r.nucleo.pedir(|p| p.aviso_del_registro()).await {
+                Ok(Ok(aviso)) => aviso,
+                Ok(Err(e)) => Some(format!("No se pudo leer el registro: {e}")),
+                Err(e) => Some(e),
+            };
+            if let Some(aviso) = aviso {
+                if x.empezada.get() {
+                    x.resultado(&aviso, true);
+                } else {
+                    x.mensaje_inicio(&aviso, true);
+                }
+            }
         });
     }
 
@@ -1668,7 +1796,9 @@ impl Interfaz {
             falla_rol: RefCell::default(),
             aviso_adjuntos: RefCell::default(),
             falla_al_abrir: RefCell::default(),
+            abriendo: RefCell::default(),
             falla_envio: RefCell::default(),
+            a_medio_escribir: RefCell::default(),
             aviso_revision_pares: RefCell::default(),
             revision_pares_por_texto: Cell::new(false),
             ronda_vista: RefCell::default(),
@@ -2069,6 +2199,10 @@ impl Interfaz {
                         r.falla_revision_pares.borrow_mut().clear();
                         r.falla_rol.borrow_mut().clear();
                         r.falla_envio.borrow_mut().clear();
+                        // Capturar sin ronda abre una: lo que esa captura avisó es de la ronda nueva.
+                        if antes.is_some() {
+                            r.a_medio_escribir.borrow_mut().clear();
+                        }
                         if se_olvida_lo_pegado(antes.as_deref(), ronda_actual.as_deref()) {
                             for id in &ids {
                                 r.web.forget(id);
@@ -2109,6 +2243,33 @@ impl Interfaz {
                             corto: f.ok(),
                             accion: None,
                         },
+                        None if situacion.problema.is_none()
+                            && r.visible
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|v| r.a_medio_escribir.borrow().contains(v)) =>
+                        {
+                            // El menú que deja recapturar cambia cuando la etapa del puesto ya pasó.
+                            let desde = r.visible.borrow().as_ref().map_or("«Más…»", |v| {
+                                let roles = r.roles.borrow();
+                                if r.de_la_etapa(paso.etapa).contains(v) {
+                                    "«Más…»"
+                                } else if roles.integrador == *v {
+                                    "«Ronda… → Recapturar el informe del integrador»"
+                                } else if roles.verificadores().contains(&v.as_str()) {
+                                    "«Ronda… → Recapturar la verificación»"
+                                } else {
+                                    "«Más…»"
+                                }
+                            });
+                            Situacion {
+                                problema: Some(format!(
+                                    "Se capturó mientras la página seguía escribiendo: la respuesta guardada puede estar incompleta. Cuando termine, vuelve a capturar este panel desde {desde}."
+                                )),
+                                corto: Some("Capturado a medio escribir: vuelve a capturar."),
+                                accion: situacion.accion,
+                            }
+                        }
                         None => situacion,
                     };
                     *r.vista.borrow_mut() = Vista {
@@ -2506,6 +2667,7 @@ impl Interfaz {
         let n = pegar(r, id, etapa, pregunta, ESPERA_ESCRIBIR, false).await?;
         diagnosticar_pegado_ok(id, etapa, &n, t0.elapsed().as_millis(), None);
         r.falla_envio.borrow_mut().remove(id);
+        r.a_medio_escribir.borrow_mut().remove(id);
         Ok(())
     }
 
@@ -2663,6 +2825,7 @@ impl Interfaz {
                 .collect();
             // El diálogo suelta la acción; «Sí, enviar» la vuelve a tomar.
             x.ocupar(&r, false);
+            let etapa = r.etapa.get();
             x.abrir_dialogo(
                 titulo,
                 &format!(
@@ -2670,10 +2833,16 @@ impl Interfaz {
                     nombres.join(", ")
                 ),
                 false,
-                None,
+                // INF-020: opcional; solo donde la etapa pide buscar en la web.
+                ["investigacion", "revision-pares", "verificacion"]
+                    .contains(&etapa)
+                    .then_some(CASILLA_BUSQUEDA),
                 "Sí, enviar",
-                Box::new(move |x, _, _| {
-                    x.en_accion(move |x, r| async move { x.enviar_a_todos(&r, pendiente).await })
+                Box::new(move |x, _, con_busqueda| {
+                    x.en_accion(move |x, r| async move {
+                        x.enviar_a_todos(&r, pendiente, con_busqueda.then_some(etapa))
+                            .await
+                    })
                 }),
             );
             x.ui.set_dialogo_cancelar_texto("No, todavía no".into());
@@ -2684,7 +2853,13 @@ impl Interfaz {
 
     /// ESC-016 y ESC-017: en paralelo, como el pegado de la pregunta. Un fallo no detiene a los demás; nunca se
     /// reintenta, y el estado de cada panel sale del sondeo, como tras enviar a mano.
-    async fn enviar_a_todos(&self, r: &Rc<Ronda>, pendiente: PendingSend) {
+    /// `con_busqueda`: la etapa, si la persona marcó que la búsqueda web estaba activada (INF-020).
+    async fn enviar_a_todos(
+        &self,
+        r: &Rc<Ronda>,
+        pendiente: PendingSend,
+        con_busqueda: Option<&'static str>,
+    ) {
         let ids = pendiente.destinations().to_vec();
         let n = ids.len();
         self.resultado(
@@ -2695,20 +2870,21 @@ impl Interfaz {
             },
             false,
         );
-        let mut ok = 0;
+        let mut enviados: Vec<String> = Vec::new();
         for (id, salio) in pendiente.confirmed_by_person().await {
             let mut fallas = r.falla_envio.borrow_mut();
             match falla_de_envio(&salio) {
                 None => {
                     fallas.remove(&id);
-                    ok += 1;
+                    enviados.push(id);
                 }
                 Some(f) => {
                     fallas.insert(id, f);
                 }
             }
         }
-        let t = if ok == n && n == 1 {
+        let ok = enviados.len();
+        let mut t = if ok == n && n == 1 {
             format!(
                 "Enviado en {}. Captura cuando termine.",
                 provider_name(&ids[0])
@@ -2720,7 +2896,21 @@ impl Interfaz {
                 "Enviado en {ok} de {n}. Revisa la cabecera de cada uno de los demás: si dice que no se pudo comprobar, mira el panel antes de volver a enviar; si dice que no se envió, envíalo a mano."
             )
         };
-        self.resultado(&t, ok < n);
+        let mut problema = ok < n;
+        if let Some(etapa) = con_busqueda.filter(|_| ok > 0) {
+            let anotado = r
+                .nucleo
+                .pedir(move |p| p.registrar_busqueda_declarada(etapa, &enviados))
+                .await
+                .and_then(|x| x.map_err(|e| e.to_string()));
+            if let Err(e) = anotado {
+                problema = true;
+                t.push_str(&format!(
+                    " No se pudo anotar lo que marcaste sobre la búsqueda web: {e}"
+                ));
+            }
+        }
+        self.resultado(&t, problema);
     }
 
     /// CAP-003 e INV-CAP-002: lee esos paneles en paralelo (techo de 60 s) y los registra según la etapa del
@@ -2736,10 +2926,10 @@ impl Interfaz {
         self.refrescar();
         // PART-033 (B2): cada lectura trae también cuántos mensajes tiene la conversación y si hay un enlace de descarga.
         let mut lecturas = Vec::new();
-        let mut avisos: Vec<(String, Option<i64>, bool)> = Vec::new();
+        let mut avisos: Vec<puerta::AvisoCaptura> = Vec::new();
         for (id, l) in r.web.read(&ids).await {
             if l.problem.is_none() {
-                avisos.push((id.clone(), l.user_messages, l.download_link));
+                avisos.extend(aviso_de_captura(&r, &id, &l));
             }
             lecturas.push(del_motor::lectura(&id, l));
         }
@@ -2855,16 +3045,20 @@ impl Interfaz {
                     }
                 }
             }
-            for (id, mensajes, enlace) in &avisos {
+            for v in &avisos {
+                let id = &v.proveedor;
                 let mut dichos: Vec<String> = Vec::new();
-                if let Some(n) = mensajes.filter(|n| *n > 1) {
+                if v.escribiendo {
+                    dichos.push(seguia_escribiendo(id));
+                }
+                if let Some(n) = v.mensajes.filter(|n| *n > 1) {
                     dichos.push(format!(
                         "La conversación de {} tiene {n} mensajes tuyos. El registro guarda el que pegó la app y la última respuesta.",
                         provider_name(id)
                     ));
                 }
                 // PART-051: si la app ya guardó sus archivos, el aviso de los archivos reemplaza a este.
-                if *enlace && !con_archivos.contains(id) {
+                if v.enlace && !con_archivos.contains(id) {
                     dichos.push(format!(
                         "La respuesta de {} trae un archivo o un enlace de descarga. La app solo recoge el texto del mensaje: si lo que pediste está en el archivo, pídele que lo escriba en el chat y vuelve a capturar.",
                         provider_name(id)
@@ -2876,19 +3070,13 @@ impl Interfaz {
                     }
                 }
             }
-            let (etapa, v) = (r.etapa.get(), avisos.clone());
-            let anotado = r
-                .nucleo
-                .pedir(move |p| {
-                    let v: Vec<(&str, Option<i64>, bool)> =
-                        v.iter().map(|(i, m, e)| (i.as_str(), *m, *e)).collect();
-                    p.registrar_avisos_captura(etapa, &v)
-                })
-                .await
-                .and_then(|x| x.map_err(|e| e.to_string()));
-            if let Err(e) = anotado {
-                avisos_dichos.push(format!("No se pudo registrar el aviso de la captura: {e}"));
-            }
+            // La etapa en que se guardó la respuesta, no la que se veía: recapturar a un investigador antes de armar la
+            // revisión de pares es de la investigación, y capturar sin ronda abre una.
+            let etapa = match &registro {
+                Ok((e, _)) if !de_la_investigacion => *e,
+                _ => "investigacion",
+            };
+            avisos_dichos.extend(anotar_avisos(&r, etapa, avisos).await);
         }
         match registro {
             Err(e) => self.resultado(&e, true),
@@ -3056,6 +3244,7 @@ impl Interfaz {
                 // Nada de lo que se recordaba de su panel vuelve a pedir que se pegue o se envíe.
                 r.falla_revision_pares.borrow_mut().remove(&id);
                 r.falla_envio.borrow_mut().remove(&id);
+                r.a_medio_escribir.borrow_mut().remove(&id);
                 r.web.forget(&id);
                 self.resultado(&t, false);
                 // Sin quien faltaba, la investigación puede haber quedado capturada entera.
@@ -3181,6 +3370,7 @@ impl Interfaz {
         for id in std::iter::once(&sale).chain(&entra) {
             r.falla_rol.borrow_mut().remove(id);
             r.falla_envio.borrow_mut().remove(id);
+            r.a_medio_escribir.borrow_mut().remove(id);
             // En la revisión de pares, lo pegado en un investigador sigue siendo suyo.
             if r.investigadores_cerrados.get() || !r.investigadores.contains(id) {
                 r.web.forget(id);
@@ -3262,11 +3452,48 @@ impl Interfaz {
         );
     }
 
-    /// De a un panel por vez y con ese panel al frente (la única forma medida con textos largos).
+    /// ESC-021: empieza a la vez la conversación nueva de cada panel; el pegado sigue de a uno y espera solo la del suyo.
+    /// Cada tarea da el error de su panel, o None si quedó abierta y vacía.
+    fn abrir_a_la_vez(&self, r: &Rc<Ronda>, ids: &[String], roles: bool) -> Vec<ConversacionNueva> {
+        let Some(x) = self.yo().upgrade() else {
+            return Vec::new();
+        };
+        let t0 = Instant::now();
+        ids.iter()
+            .map(|id| -> ConversacionNueva {
+                let (x, r, id) = (x.clone(), r.clone(), id.clone());
+                let tarea = slint::spawn_local(async move {
+                    let error = if roles && !x.mostrar_rol(&r, &id, false).await {
+                        Some("la página no se pudo abrir".to_string())
+                    } else if !roles && r.web.chat_is_empty(&id).await == Ok(Some(true)) {
+                        // Si ya está vacía no se recarga: recargar restaura borradores y una página pesada tarda en volver.
+                        None
+                    } else {
+                        x.abrir_chat_nuevo(&r, &id).await
+                    };
+                    crate::diagnostico::evento("conversacion-nueva", || {
+                        vec![
+                            ("panel", J::t(id)),
+                            ("ok", J::B(error.is_none())),
+                            ("ms", J::N(t0.elapsed().as_millis() as i64)),
+                        ]
+                    });
+                    error
+                });
+                match tarea {
+                    Ok(t) => Box::pin(t),
+                    Err(e) => Box::pin(std::future::ready(Some(e.to_string()))),
+                }
+            })
+            .collect()
+    }
+
+    /// El pegado, de a un panel por vez y con ese panel al frente (la única forma medida con textos largos).
     async fn pegar_revisiones_pares(&self, r: &Rc<Ronda>, ids: Vec<String>, por_texto: bool) {
         let n = ids.len();
         let mut ok = 0;
-        for (i, id) in ids.iter().enumerate() {
+        let abriendo = self.abrir_a_la_vez(r, &ids, false);
+        for (i, (id, abierta)) in ids.iter().zip(abriendo).enumerate() {
             self.resultado(
                 &format!(
                     "Pegando la revisión de pares: {} de {n} ({})…",
@@ -3276,7 +3503,12 @@ impl Interfaz {
                 false,
             );
             self.seleccionar(id);
-            match self.pegar_revision_pares(r, id, por_texto, false).await {
+            // `pegar_revision_pares` vuelve a mirar si está vacía justo antes de pegar.
+            let error = match abierta.await {
+                None => self.pegar_revision_pares(r, id, por_texto, false).await,
+                e => e,
+            };
+            match error {
                 None => {
                     r.falla_revision_pares.borrow_mut().remove(id);
                     ok += 1;
@@ -3484,6 +3716,7 @@ impl Interfaz {
             return error;
         }
         r.falla_envio.borrow_mut().remove(id);
+        r.a_medio_escribir.borrow_mut().remove(id);
         let t_adjuntos = Instant::now();
         let mut rutas = Vec::new();
         if let Some((cuerpo, ruta)) = &propio {
@@ -3737,7 +3970,10 @@ impl Interfaz {
 
     /// Abre la página del rol si todavía no está (los roles no tienen página hasta que se los necesita) y lo
     /// pone en el recorrido. true si la página está abierta.
-    async fn mostrar_rol(&self, r: &Rc<Ronda>, id: &str, seleccionar: bool) -> bool {
+    pub(crate) async fn mostrar_rol(&self, r: &Rc<Ronda>, id: &str, seleccionar: bool) -> bool {
+        while r.abriendo.borrow().contains(id) {
+            let _ = chatcog::sleep(Duration::from_millis(50)).await;
+        }
         if r.web.panel(id).is_none() {
             match self.crear_panel_de(r, id).await {
                 Ok(()) => {
@@ -3780,23 +4016,30 @@ impl Interfaz {
         let nav = self.navegador()?;
         self.paginas_de_rol_creadas
             .set(self.paginas_de_rol_creadas.get() + 1);
-        let carga = self.abrir_uno(r, &nav, id, self.area_ronda()).await?;
-        self.ui.invoke_area_cambio();
-        carga.await.en_texto()
+        r.abriendo.borrow_mut().insert(id.into());
+        let res = match self.abrir_uno(r, &nav, id, self.area_ronda()).await {
+            Ok(carga) => {
+                self.ui.invoke_area_cambio();
+                carga.await.en_texto()
+            }
+            Err(e) => Err(e),
+        };
+        r.abriendo.borrow_mut().remove(id);
+        res
     }
 
     fn mostrar_roles(&self, r: &Rc<Ronda>, al_frente: bool) {
         let Some(x) = self.yo().upgrade() else { return };
-        let r = r.clone();
-        let _ = slint::spawn_local(async move {
-            // Desde el botón del menú el primero queda al frente: sin eso parece no hacer nada (D49.3). Al entrar en
-            // la segunda parte no se cambia lo que ya estaba a la vista.
-            for (n, id) in r.roles_de_la_ronda().iter().enumerate() {
-                if x.sigue_en(&r, id) {
-                    x.mostrar_rol(&r, id, al_frente && n == 0).await;
+        // Desde el botón del menú el primero queda al frente: sin eso parece no hacer nada (D49.3). Al entrar en la
+        // segunda parte no se cambia lo que ya estaba a la vista. ESC-021: las páginas cargan a la vez.
+        for (n, id) in r.roles_de_la_ronda().into_iter().enumerate() {
+            let (x, r) = (x.clone(), r.clone());
+            let _ = slint::spawn_local(async move {
+                if x.sigue_en(&r, &id) {
+                    x.mostrar_rol(&r, &id, al_frente && n == 0).await;
                 }
-            }
-        });
+            });
+        }
     }
 
     fn sacar_roles(&self, r: &Ronda) {
@@ -3949,15 +4192,20 @@ impl Interfaz {
         repetir: bool,
     ) {
         let mut fallo = false;
-        for id in &ids {
+        let mut abriendo = self.abrir_a_la_vez(r, &ids, true).into_iter();
+        for (id, abierta) in ids.iter().zip(abriendo.by_ref()) {
             let nombre = provider_name(id);
             self.resultado(&format!("Pegando el prompt en {nombre}…"), false);
             self.refrescar();
-            let mut error = if self.mostrar_rol(r, id, true).await {
-                self.abrir_chat_nuevo(r, id).await
-            } else {
-                Some("la página no se pudo abrir".into())
-            };
+            let mut error = abierta.await;
+            // De un panel que ya no es de esta ronda, `seleccionar` abriría otra vez la página.
+            if self.sigue_en(r, id) {
+                self.seleccionar(id);
+            }
+            // Mientras se pegaba en los otros pudo dejar de estar vacía.
+            if error.is_none() && r.web.chat_is_empty(id).await != Ok(Some(true)) {
+                error = self.abrir_chat_nuevo(r, id).await;
+            }
             if error.is_none() {
                 let ruta = archivo
                     .as_ref()
@@ -3985,6 +4233,10 @@ impl Interfaz {
                     r.falla_rol.borrow_mut().insert(id.clone(), e);
                     // Al volver a pegar, un panel que falla no detiene a los demás.
                     if !repetir {
+                        // La acción no se suelta con páginas todavía abriéndose: otro pegado las pisaría.
+                        for otra in abriendo {
+                            otra.await;
+                        }
                         return;
                     }
                     fallo = true;
@@ -4060,21 +4312,34 @@ impl Interfaz {
         };
         self.resultado(&format!("Recapturando el {rol}…"), false);
         self.refrescar();
+        let etapa = ronda::etapa_del_puesto(rol);
         let mut resultados = Vec::new();
         for id in &ids {
             self.mostrar_rol(r, id, true).await;
             let Some((_, l)) = r.web.read(std::slice::from_ref(id)).await.pop() else {
                 continue;
             };
+            let leida = l.clone();
             let lectura = del_motor::lectura(id, l);
-            resultados.push(
-                r.nucleo
-                    .pedir(move |p| p.recapturar(rol, &lectura))
-                    .await
-                    .and_then(|x| x.map_err(|e| e.to_string()))
-                    .unwrap_or_else(|e| (false, e)),
-            );
+            let res = r
+                .nucleo
+                .pedir(move |p| p.recapturar(rol, &lectura))
+                .await
+                .and_then(|x| x.map_err(|e| e.to_string()))
+                .unwrap_or_else(|e| (false, e));
+            // CAP-020: si no se recapturó, sigue valiendo la respuesta anterior con su aviso.
+            let guardada = res.0;
+            resultados.push(res);
+            if guardada && let Some(aviso) = aviso_de_captura(r, id, &leida) {
+                if aviso.escribiendo {
+                    resultados.push((false, seguia_escribiendo(id)));
+                }
+                if let Some(e) = anotar_avisos(r, etapa, vec![aviso]).await {
+                    resultados.push((false, e));
+                }
+            }
         }
+        self.refrescar();
         let t: Vec<&str> = resultados.iter().map(|(_, m)| m.as_str()).collect();
         self.resultado(&t.join(" "), resultados.iter().any(|(ok, _)| !ok));
     }
@@ -5324,6 +5589,13 @@ pub(crate) fn confirmacion_de_envio(etapa: &str) -> Option<(&'static str, &'stat
     })
 }
 
+/// ESC-021: una conversación que se está abriendo. Su error, o None si quedó abierta y vacía.
+type ConversacionNueva = Pin<Box<dyn Future<Output = Option<String>>>>;
+
+/// INF-020: la casilla opcional de la confirmación. Lo que se marca queda en el registro como dicho por la persona.
+const CASILLA_BUSQUEDA: &str =
+    "Comprobé que la búsqueda web está activada en todos estos paneles (se anota en el informe)";
+
 /// ESC-016 y ESC-017: lo que dice la cabecera de un panel que «Enviar a todos» no envió. Ok: uno de los textos de
 /// abajo; Err: el error del panel o del script.
 pub(crate) fn falla_de_envio(salio: &SendOutcome) -> Option<Result<&'static str, String>> {
@@ -5620,6 +5892,19 @@ mod pruebas {
         drop(tarea);
         assert!(claves.borrow().is_empty(), "la clave quedó libre");
         assert!(Abriendo::tomar(&claves, "rol:x").is_some());
+    }
+
+    #[test]
+    fn la_version_del_informe_nombra_la_app_y_el_motor() {
+        let v = version_y_motor();
+        let motor = v
+            .strip_prefix(concat!(
+                "ResearchCouncil ",
+                env!("CARGO_PKG_VERSION"),
+                " y el motor ChatCOG v"
+            ))
+            .unwrap_or_else(|| panic!("{v}"));
+        assert!(motor.starts_with(|c: char| c.is_ascii_digit()), "{v}");
     }
 
     #[test]

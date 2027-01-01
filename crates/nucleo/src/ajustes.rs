@@ -101,7 +101,7 @@ pub fn textos_de_datos(android: bool) -> (&'static str, &'static str) {
     } else {
         (
             "Las rondas, los informes, estos ajustes y las sesiones de tus cuentas se guardan solo en este aparato, en esta carpeta:",
-            "Para hacer una copia, cierra ResearchCouncil y copia la carpeta entera a otro disco. Lleva las sesiones de tus cuentas: guárdala donde nadie más pueda abrirla.",
+            "Respaldar investigaciones copia tus conversaciones, tus informes y los archivos de las respuestas a la carpeta que elijas, sin las sesiones de tus cuentas. El respaldo lleva tus preguntas y las respuestas: guárdalo donde nadie más pueda abrirlo.",
         )
     }
 }
@@ -543,7 +543,8 @@ mod pruebas {
     fn ajustes_tus_datos_dice_lo_de_cada_aparato() {
         let (que, como) = textos_de_datos(false);
         assert!(que.ends_with("se guardan solo en este aparato, en esta carpeta:"));
-        assert!(como.ends_with("guárdala donde nadie más pueda abrirla."));
+        assert!(como.starts_with(crate::respaldo::BOTON) && como.contains("sin las sesiones"));
+        assert!(como.ends_with("guárdalo donde nadie más pueda abrirlo."));
         assert!(se_puede_abrir_la_carpeta(false));
         let (que, como) = textos_de_datos(true);
         assert!(que.ends_with("Las sesiones de tus cuentas quedan dentro de la app."));

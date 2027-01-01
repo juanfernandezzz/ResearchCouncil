@@ -1,0 +1,11 @@
+{
+  "parte": "PART-079",
+  "fecha": "2026-12-31",
+  "que": "entregar_carpeta con PdfTypst: el informe de tests/datos y 14 documentos distintos de hasta 30 KB",
+  "donde": "nube, Linux, 4 núcleos; perfil release del repo; un proceso nuevo por corrida, alternando las versiones; la primera de cada una se descarta",
+  "unidad": "ms",
+  "ef18085": [884, 883, 881, 890, 895, 888, 901, 888, 894, 884],
+  "part-079": [305, 338, 302, 316, 320, 318, 336, 309, 317, 337],
+  "mediana": { "ef18085": 888, "part-079": 317.5 },
+  "archivos": "idénticos byte a byte entre las dos versiones (diff -r de una corrida de cada una)"
+}

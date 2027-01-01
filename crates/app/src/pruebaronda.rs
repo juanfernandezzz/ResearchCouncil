@@ -164,9 +164,15 @@ async fn con_el_boton(i: &Interfaz, etapa: &str, si: bool) -> (bool, String) {
         && texto.contains(". La app pulsa enviar solo donde el texto sigue tal como lo pegó.\n\n")
         && texto.ends_with("¿Está activado lo necesario en cada panel?")
         && ui.get_dialogo_aceptar_texto() == "Sí, enviar"
-        && ui.get_dialogo_cancelar_texto() == "No, todavía no";
+        && ui.get_dialogo_cancelar_texto() == "No, todavía no"
+        // INF-020: la casilla de la búsqueda, solo donde la etapa la pide, y siempre sin marcar al abrir.
+        && ui.get_dialogo_casilla_texto().is_empty()
+            == ["integracion", "redaccion"].contains(&etapa)
+        && !ui.get_dialogo_casilla();
     let visto = format!("«{}» «{texto}»", ui.get_dialogo_titulo());
     if si {
+        // Se marca en una sola etapa: el registro distingue lo declarado de lo que no se dijo.
+        ui.set_dialogo_casilla(etapa == "revision-pares");
         ui.invoke_dialogo_aceptar();
     } else {
         ui.invoke_dialogo_cancelar();
@@ -495,6 +501,11 @@ pub async fn correr(i: Rc<Interfaz>, salida: &Path) -> i32 {
     if listo_para(&mut a, &i, "límite de caracteres de una página").await {
         let r = limite_de_una_pagina(&mut a, &i).await;
         a.grupo("límite de caracteres de una página", r);
+    }
+    marca("respaldo");
+    if listo_para(&mut a, &i, "respaldo").await {
+        let r = el_respaldo_no_lleva_las_sesiones(&mut a, &i).await;
+        a.grupo("respaldo", r);
     }
     let (texto, mut codigo) = a.cerrar();
     if let Ok(_g) = MARCAS.lock() {
@@ -1357,6 +1368,32 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "recapturar antes de la revisión de pares busca los archivos",
         &format!("de la respuesta nueva {suyos:?}; avisos {avisos_antes} → {avisos}"),
     );
+    // CAP-020: con la investigación ya cerrada, el aviso sigue siendo de ella, y la recaptura limpia lo quita del informe.
+    let ultimo_aviso = |h: &[Hecho]| {
+        de_tipo(h, "aviso-captura").last().map(|x| {
+            (
+                texto_de(x, "etapa"),
+                x.valor("escribiendo") == &Value::Bool(true),
+            )
+        })
+    };
+    en(i, "claude", "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()").await?;
+    i.capturar(vec!["claude".into()]).await;
+    let a_medias = ultimo_aviso(&hechos(i).await);
+    en(
+        i,
+        "claude",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    i.capturar(vec!["claude".into()]).await;
+    let limpia = ultimo_aviso(&hechos(i).await);
+    let suya = Some("investigacion".to_string());
+    a.anotar(
+        a_medias == Some((suya.clone(), true)) && limpia == Some((suya, false)),
+        "el aviso de una recaptura es de la etapa de su respuesta",
+        &format!("a medias {a_medias:?}; limpia {limpia:?}"),
+    );
     revision_pares(a, i, salida).await?;
 
     // PRU-016. Un diálogo cancelado no deja su acción: un «Aceptar» después no abandona nada.
@@ -1543,6 +1580,8 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "(() => { const r = [...document.querySelectorAll('.respuesta')].pop(); const a = document.createElement('a'); a.href = 'blob:https://chatcog.test/informe'; a.setAttribute('download', 'informe.pdf'); a.textContent = 'informe.pdf'; r.append(a); return 'ok'; })()",
     )
     .await?;
+    // Los de las rondas anteriores (CAP-020) ya están en el registro: aquí se miran los que agrega esta captura.
+    let de_antes = de_tipo(&hechos(i).await, "aviso-captura").len();
     i.capturar(vec!["chatgpt".into(), "gemini".into(), "claude".into()])
         .await;
     // PART-037 (C5): una recaptura no vuelve a abrir la ventana de las partes.
@@ -1556,6 +1595,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     // PART-051: los avisos de los archivos tienen su propia aserción.
     let avisos: Vec<(String, Option<i64>, bool)> = de_tipo(&h, "aviso-captura")
         .into_iter()
+        .skip(de_antes)
         .filter(|x| texto_de(x, "archivos").is_none())
         .map(|x| {
             (
@@ -1576,6 +1616,52 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
                 ],
         "avisos al capturar",
         &format!("\"{dicho}\"; hechos {avisos:?}"),
+    );
+
+    // CAP-020: capturar con la página escribiendo lo dice, lo anota y lo deja en la cabecera; recapturar lo quita.
+    en(
+        i,
+        "claude",
+        "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()",
+    )
+    .await?;
+    let visible = i
+        .ronda
+        .borrow()
+        .as_ref()
+        .and_then(|r| r.visible.borrow().clone());
+    i.seleccionar("claude");
+    i.capturar(vec!["claude".into()]).await;
+    let a_medias = resultado();
+    let en_cabecera = || {
+        ui.get_cabecera_problema()
+            .starts_with("Se capturó mientras la página seguía escribiendo")
+    };
+    let avisa = hasta(10, en_cabecera).await;
+    let h = hechos(i).await;
+    let anotado = de_tipo(&h, "aviso-captura")
+        .last()
+        .is_some_and(|x| x.valor("escribiendo") == &Value::Bool(true));
+    en(
+        i,
+        "claude",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    i.capturar(vec!["claude".into()]).await;
+    let limpia = resultado();
+    let se_quita = hasta(10, || !en_cabecera()).await;
+    if let Some(v) = visible {
+        i.seleccionar(&v);
+    }
+    a.anotar(
+        a_medias.contains("La página de Claude seguía escribiendo cuando se capturó.")
+            && avisa
+            && anotado
+            && !limpia.contains("seguía escribiendo")
+            && se_quita,
+        "capturar a medio escribir se avisa hasta recapturar",
+        &format!("\"{a_medias}\"; cabecera {avisa}; hecho {anotado}; después \"{limpia}\", cabecera limpia {se_quita}"),
     );
 
     // PART-036 (A2): un panel cuya página no responde a la sonda no traba la captura. La página de muse se queda
@@ -1806,16 +1892,23 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
     // Con ese rol a la vista el menú ofrece ocultar: se oculta para probar el botón desde cero.
     let _ = renglon(i, "ronda", "Ocultar los paneles de los operadores", true);
     let mostrar = renglon(i, "ronda", "Mostrar los paneles de los operadores", true);
-    let abiertos = hasta(60, || {
-        !roles_ids.is_empty() && roles_ids.iter().all(|id| i.panel_de(id).is_some())
-    })
-    .await;
     let al_frente = |i: &Rc<Interfaz>| {
         i.ronda
             .borrow()
             .as_ref()
             .and_then(|r| r.visible.borrow().clone())
     };
+    // ESC-021: abren a la vez, y el primero pasa al frente cuando termina de cargar, aunque los demás ya existan.
+    let abiertos = hasta(60, || {
+        !roles_ids.is_empty()
+            && roles_ids.iter().all(|id| i.panel_de(id).is_some())
+            && i.ronda
+                .borrow()
+                .as_ref()
+                .is_some_and(|r| r.abriendo.borrow().is_empty())
+            && al_frente(i).as_ref() == roles_ids.first()
+    })
+    .await;
     let primero = al_frente(i);
     let otro = roles_ids
         .iter()
@@ -1840,6 +1933,15 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         ),
     );
 
+    // ARR-014: otra app abierta con esta carpeta encuentra esta ventana; con otra carpeta, ninguna.
+    let mia = crate::instancia::ventana_de(&i.datos);
+    let ajena = crate::instancia::ventana_de(&std::env::temp_dir());
+    a.anotar(
+        mia.is_some() && mia == lector::hwnd_de(ui.window()) && ajena.is_none(),
+        "la ventana se encuentra por su carpeta de datos",
+        &format!("esta {mia:?}; con otra carpeta {ajena:?}"),
+    );
+
     // ESC-008: el aviso; pegar en los siete, de a uno y con el panel al frente.
     ui.invoke_paso();
     hasta(5, || ui.get_capa_abierta()).await;
@@ -1856,7 +1958,27 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         ),
     );
     ui.invoke_dialogo_aceptar();
-    hasta(240, || resultado().starts_with("Revisión de pares pegada")).await;
+    // ESC-021: las siete páginas empiezan a abrir su conversación nueva sin esperar a que se pegue en las anteriores.
+    let t_pegar = Instant::now();
+    let terminado = || resultado().starts_with("Revisión de pares pegada");
+    let empezaron = || {
+        POOL.iter()
+            .zip(&nav_antes)
+            .filter(|(id, antes)| i.panel_de(id).map_or(0, |p| p.navigations()) > **antes)
+            .count()
+    };
+    hasta(240, || empezaron() == POOL.len() || terminado()).await;
+    let (al_empezar, en) = (resultado(), t_pegar.elapsed().as_millis());
+    hasta(240, terminado).await;
+    a.anotar(
+        empezaron() == POOL.len() && al_empezar.starts_with("Pegando la revisión de pares: 1 de 7"),
+        "las conversaciones nuevas se abren a la vez",
+        &format!(
+            "las {} empezaron a los {en} ms, con «{al_empezar}»; todo pegado en {} ms",
+            empezaron(),
+            t_pegar.elapsed().as_millis()
+        ),
+    );
     // PART-058 (AC5): los P los baraja la ronda; el sello dice el de cada uno.
     let cods = codigos(i).await;
     let zip = format!(
@@ -2092,6 +2214,28 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
             "{visto}; «{}»; compositores vacíos {vacios}; envío de 7 en {ms} ms",
             resultado()
         ),
+    );
+    let h = hechos(i).await;
+    let mut declarados: Vec<(String, String)> = de_la_ronda(&h, "condicion-herramientas", &ronda)
+        .into_iter()
+        .filter(|x| x.valor("busquedaWebActivada") == &Value::Bool(true))
+        .map(|x| {
+            (
+                texto_de(x, "etapa").unwrap_or_default(),
+                texto_de(x, "proveedorId").unwrap_or_default(),
+            )
+        })
+        .collect();
+    declarados.sort();
+    let mut esperados: Vec<(String, String)> = POOL
+        .iter()
+        .map(|id| ("revision-pares".to_string(), id.to_string()))
+        .collect();
+    esperados.sort();
+    a.anotar(
+        declarados == esperados,
+        "la búsqueda web marcada al enviar queda en el registro, y la no marcada no",
+        &format!("{declarados:?}"),
     );
     // PART-027 (D6): el control de lectura del investigador, en vivo. Tres investigadores devuelven la primera línea
     // ARCHIVO con las marcas correctas, con otras y sin la línea; cada uno se captura solo y su cabecera
@@ -2445,6 +2589,26 @@ async fn roles(
             estado_en_la_lista(i, "deepseek")
         ),
     );
+    // ESC-021: quien necesita la página de un puesto que todavía se abre la espera, sin crear otra ni cortar su carga.
+    {
+        let r = i.ronda.borrow().clone().ok_or("sin ronda")?;
+        r.web.close("deepseek");
+        let antes = i.paginas_de_rol_creadas.get();
+        let (x, de_fondo) = (i.clone(), r.clone());
+        slint::spawn_local(async move {
+            x.mostrar_rol(&de_fondo, "deepseek", false).await;
+        })
+        .map_err(|e| e.to_string())?;
+        hasta(30, || r.abriendo.borrow().contains("deepseek")).await;
+        let abierta = i.mostrar_rol(&r, "deepseek", false).await;
+        let creadas = i.paginas_de_rol_creadas.get() - antes;
+        let falla = r.falla_al_abrir.borrow().get("deepseek").cloned();
+        a.anotar(
+            abierta && creadas == 1 && falla.is_none() && r.abriendo.borrow().is_empty(),
+            "la página de un puesto que se está abriendo se espera",
+            &format!("abierta {abierta}; creadas {creadas}; falla {falla:?}"),
+        );
+    }
     ui.invoke_paso();
     hasta(90, pegado).await;
     let prompt_integrador = armado(i, "integracion").await;
@@ -2559,6 +2723,43 @@ async fn roles(
             && resultado().starts_with("DeepSeek: integrador recapturado"),
         "recapturar el integrador",
         &format!("«{}»; {} informes", resultado(), informes.len()),
+    );
+    // CAP-020: recapturar desde «Ronda…» también avisa, dice desde dónde repetir y quita el aviso.
+    let en_cabecera = || {
+        ui.get_cabecera_problema()
+            .contains("«Ronda… → Recapturar el informe del integrador»")
+    };
+    en(i, "deepseek", "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()").await?;
+    renglon(i, "ronda", "Recapturar el informe del integrador", true);
+    let dicho = hasta(60, || {
+        resultado().contains("La página de DeepSeek seguía escribiendo") && !ui.get_ocupado()
+    })
+    .await;
+    let avisa = hasta(10, en_cabecera).await;
+    en(
+        i,
+        "deepseek",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    renglon(i, "ronda", "Recapturar el informe del integrador", true);
+    let limpia = hasta(60, || {
+        resultado().starts_with("DeepSeek: integrador recapturado")
+            && !resultado().contains("seguía escribiendo")
+            && !ui.get_ocupado()
+    })
+    .await;
+    let se_quita = hasta(10, || !en_cabecera()).await;
+    let h = hechos(i).await;
+    let ultimo = de_la_ronda(&h, "aviso-captura", ronda).into_iter().last();
+    let anotado = ultimo.is_some_and(|x| {
+        texto_de(x, "etapa").as_deref() == Some("integracion")
+            && x.valor("escribiendo") != &Value::Bool(true)
+    });
+    a.anotar(
+        dicho && avisa && limpia && se_quita && anotado,
+        "recapturar el integrador a medio escribir se avisa hasta recapturar",
+        &format!("resultado {dicho}; cabecera {avisa}; después «{}», cabecera limpia {se_quita}, hecho {anotado}", resultado()),
     );
 
     // VER-002 (D62, PART-056): el mismo prompt, que cita lo que rescata el último informe, en los tres verificadores.
@@ -4541,6 +4742,66 @@ async fn panel_oculto_no_toma_el_teclado(a: &mut Anotador, i: &Interfaz) -> Resu
     esperar(300).await;
     i.region.set(None);
     i.ui.set_pregunta(slint::SharedString::new());
+    Ok(())
+}
+
+/// AJU-011 (PART-080): el botón de Ajustes, con el teclado, deja el respaldo. Se llega con Tab porque está al final de
+/// Ajustes: lo que la lista desplazable deja fuera de la vista no está en la jerarquía del lector hasta tomar el foco.
+/// Va al final, con las rondas de la prueba ya hechas: sin investigaciones no hay qué respaldar. El perfil tiene su
+/// `navegador`, con el navegador abierto.
+async fn el_respaldo_no_lleva_las_sesiones(a: &mut Anotador, i: &Interfaz) -> Result<(), String> {
+    let w = lector::hwnd_de(i.ui.window()).ok_or("sin el HWND de la ventana")?;
+    let destino = i.datos.with_extension("respaldo");
+    std::fs::create_dir_all(&destino).map_err(|e| e.to_string())?;
+    *i.destino_respaldo.borrow_mut() = Some(destino.clone());
+    i.ui.invoke_ir("ajustes".into());
+    esperar(700).await;
+    let mut recorrido = Vec::new();
+    for _ in 0..60 {
+        pulsar(w, &[TAB]).await;
+        let foco = uia(w, |u| Ok(u.enfocado()?.nombre))
+            .await
+            .unwrap_or_else(|e| e);
+        let llego = foco == nucleo::respaldo::BOTON;
+        recorrido.push(foco);
+        if llego {
+            pulsar(w, &[ENTER]).await;
+            break;
+        }
+    }
+    let boton = recorrido
+        .last()
+        .is_some_and(|n| n == nucleo::respaldo::BOTON);
+    hasta(30, || {
+        i.ui.get_respaldo_estado().starts_with("Respaldo listo")
+    })
+    .await;
+    let dicho = i.ui.get_respaldo_estado().to_string();
+    let nombres = |d: &Path| -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    let respaldos = nombres(&destino);
+    let lleva = respaldos.first().map(|r| nombres(&destino.join(r)));
+    a.anotar(
+        boton
+            && respaldos.len() == 1
+            && i.datos.join("navegador").is_dir()
+            && lleva.as_ref().is_some_and(|v| {
+                v.iter().any(|n| n == "conversaciones") && !v.iter().any(|n| n == "navegador")
+            }),
+        "el respaldo lleva las investigaciones y no las sesiones",
+        &format!("Tab {recorrido:?}; «{dicho}»; {lleva:?}"),
+    );
+    *i.destino_respaldo.borrow_mut() = None;
+    i.ui.invoke_ir("ronda".into());
+    esperar(700).await;
     Ok(())
 }
 

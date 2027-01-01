@@ -63,7 +63,7 @@ Propósito: que dos verificadores, por separado, busquen fuentes para lo que el 
 - Plataforma: ambas
 
 ### VER-009 · Comprobación de URLs citadas
-- Qué hace: antes de armar el informe, cada URL de la sección 1 de cada verificación vigente se pide sin cookies (HEAD y, si no da 2xx, GET, siguiendo redirecciones, sin leer el cuerpo), con 10 s por URL y un máximo de 20 URLs por verificación (con dos verificadores, hasta 40 por ronda); solo http/https; las locales o privadas no se piden. Cada verificación se comprueba una sola vez y el resultado queda como hecho UrlComprobada.
+- Qué hace: antes de armar el informe, cada URL de la sección 1 de cada verificación vigente se pide sin cookies (HEAD y, si no da 2xx, GET, siguiendo redirecciones, sin leer el cuerpo), con 10 s por URL y un máximo de 20 URLs por verificación (con tres verificadores, hasta 60 por ronda). Las de todos los verificadores se piden a la vez, y la que citan varios, una sola vez (PART-079); solo http/https; las locales o privadas no se piden. Cada verificación se comprueba una sola vez y el resultado queda como hecho UrlComprobada.
 - Condición y resultado observable: tras armar, la pantalla dice «URLs de los verificadores: responden {x} de {n}.».
 - Fuente: motor/Runtime/Puerta.cs:860-977 ; unity/Assets/Interfaz/Adaptadores.cs:15-33 ; unity/Assets/Interfaz/PantallaRonda.cs:1176-1194
 - Prueba: vector — motor/Tests/PuertaPruebas.cs:278 (CadaUrlSeComprueba) ; motor/Tests/PuertaPruebas.cs:291 (LasUrlsLocalesOConOtroEsquemaNoSePiden)

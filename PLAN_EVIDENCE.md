@@ -203,6 +203,68 @@ verde:           responder              main article .prose   2 nodos, texto "Ho
                  los demás investigadores, con .respuesta: igual antes y después
 ```
 
+## PART-078 · comprobar el instalador
+
+Comandos: `cargo test -p nucleo --lib actualizacion` y `cargo test -p verificacion`.
+
+Rojo, con la descarga de antes detrás del nombre nuevo:
+
+```
+la_descarga_sale_del_release_de_esa_version ... FAILED
+la_huella_son_64_cifras_hexadecimales ... FAILED
+sin_la_huella_publicada_no_se_baja_nada ... FAILED
+un_instalador_que_no_es_el_publicado_se_borra ... FAILED
+```
+
+Verde: nucleo, las 7 de `actualizacion`; verificacion, `17 passed; 0 failed; 1 ignored`. AC 1 a 3: esas pruebas, con un servidor local. AC 4: `la_actualizacion_sale_de_este_repo ... ok`, en el CI de `45b8133` (`rapido`). Sin comprobar hasta la próxima publicación: una actualización real de punta a punta.
+
+## PART-079 · informe más rápido
+
+Comandos: `cargo test -p informe-pdf` y `cargo test -p nucleo --lib`.
+
+Rojo:
+
+```
+informe_dos_pdf_a_la_vez_en_una_carpeta_no_se_estorban ... FAILED      File exists (os error 17)
+informe_los_pdf_se_arman_a_la_vez_y_se_cuentan_en_orden ... FAILED     uno por uno
+urls_las_de_dos_verificadores_se_piden_juntas_y_sin_repetir ... FAILED no se pidieron juntas
+```
+
+Verde: informe-pdf, `16 passed; 0 failed`; nucleo, abajo.
+
+AC 4, armar los 15 PDF y los .md de una ronda completa, 10 corridas por versión (bench/resultados/informe-79.json):
+
+| | Mediana | Rango |
+|---|---|---|
+| `ef18085` | 888 ms | 881 a 901 ms |
+| PART-079 | 318 ms | 302 a 338 ms |
+
+Los archivos de las dos versiones son idénticos. Sin medir: el PC de Juan y el tiempo de las URL con páginas reales.
+
+## PART-080 · respaldar investigaciones
+
+Comando: `cargo test -p nucleo --lib respaldo`.
+
+Rojo, con la copia sin escribir: las 6 pruebas de entonces. Rojo de lo que se sumó después:
+
+```
+respaldo_solo_el_entero_pierde_la_marca_de_incompleto ... FAILED
+respaldo_no_sigue_enlaces ... FAILED      left: Ok(Respaldo { … copiados: 0, fallaron: ["redactor"] })
+                                         right: Err("Todavía no hay investigaciones que respaldar.")
+```
+
+El segundo lo encontró la revisión independiente: para saber si había algo que copiar, se miraba dentro de un enlace.
+
+Verde: `7 passed; 0 failed`. AC 1 a 4: esas pruebas. AC 5: pruebaronda, en el CI de `45b8133`, `Resultado: 175/175`. Antes falló dos veces, por la prueba y no por la app: buscaba el botón sin llevarlo a la vista, y corría antes de la primera ronda, cuando la app dice bien que no hay nada que respaldar.
+
+```
+OK el respaldo lleva las investigaciones y no las sesiones: … Tab hasta «Respaldar investigaciones»; «Respaldo listo: 106 archivos en …pruebaronda.respaldo\ResearchCouncil - respaldo 2026-12-31 223053. No lleva las sesiones de tus cuentas.»; ["archivos", "conversaciones", "informes", "redactor", "revisiones-pares"]
+```
+
+El selector de carpetas de Windows no lo recorre ninguna prueba: queda para el PC.
+
+Las tres partes: nucleo, sin privilegios de administrador, `301 passed; 0 failed; 4 ignored`.
+
 ## PART-081, 082 y 083 · la base de los flujos (lote 6)
 
 2026-12-31, en la nube, sobre `ef18085`. Las pruebas de nucleo se corrieron con un usuario sin privilegios: como root fallan dos que también fallan en main.
@@ -255,6 +317,36 @@ AC 6 de PART-081: buscar la última ronda y su paso, en release, mediana de 15, 
 | 51 | 25,3 ms | 2,0 ms |
 
 Con dos conversaciones no hay ganancia: la diferencia, medio milisegundo, puede ser ruido.
+
+## PART-090 a 093 · las mejoras 1, 3, 4, 6, 7 y 8 (lote 7)
+
+Programado en la nube. Las pruebas de la app (pruebaronda, pruebainterfaz y las de `instancia.rs`) corren solo en el CI.
+
+Rojo visto antes de programar, en nucleo: captura a medio escribir, búsqueda declarada, línea ilegible del registro, versión en el informe y las dos de `lista_de_fuentes`. La del archivo del integrador se vio en rojo quitando la pieza y volviéndola a poner.
+
+La revisión independiente encontró dos fallas altas, tres medias y tres bajas; las ocho están corregidas. La de la lista de fuentes, con su prueba en rojo antes de corregir:
+
+```
+izquierda: P1|https://www.Ejemplo.org/a/   P2|http://ejemplo.org/a
+derecha:   P1,P2|https://www.Ejemplo.org/a/
+```
+
+Las de la interfaz tienen tres pruebas nuevas en pruebaronda, en verde en el CI y sin rojo visto: «el aviso de una recaptura es de la etapa de su respuesta», «recapturar el integrador a medio escribir se avisa hasta recapturar» y «la página de un puesto que se está abriendo se espera». No tienen prueba propia: capturar sin ronda a medio escribir y una lectura bajo el umbral con la página escribiendo.
+
+Verde, después de corregir: nucleo sin privilegios de root, 310 pasan, 0 fallan, 4 ignoradas. `cargo fmt --check` sin diferencias. clippy de la app para Windows sin avisos. `check_names.pl`: 0 places with the former name.
+
+CI de `eef3034`: los cinco checks en verde; pruebaronda, `Resultado: 188/188` en debug y en release. Antes fallaron dos pruebas anteriores, por la prueba y no por la app: «avisos al capturar» contaba también los avisos que dejan las pruebas nuevas, y «mostrar los paneles de los operadores» miraba cuál estaba al frente antes de que cargara el primero.
+
+PART-093 contra la versión anterior: pegar la revisión de pares en los siete paneles, mediana y rango de 8 corridas por versión en GitHub Actions (bench/resultados/pegado-93.json).
+
+| Página | | `4334b11` | `eef3034` |
+|---|---|---|---|
+| Carga al instante | Tiempo | 11,7 s (11,6 a 11,8) | 7,8 s (7,8 a 8,0) |
+| | Memoria, pico | 417 MB (414 a 422) | 415 MB (411 a 427) |
+| Tarda 2 s y retiene 50 MB | Tiempo | 24,6 s (24,6 a 24,8) | 7,8 s (7,8 a 8,0) |
+| | Memoria, pico | 1.322 MB (1.318 a 1.326) | 1.326 MB (1.313 a 1.333) |
+
+Una primera medición se descartó: incluía los 60 s que se espera a la página que la prueba ensucia a propósito. Los 2 s son una espera simulada, sin red ni CPU: con páginas reales, que compiten por las dos, la ganancia puede ser menor. Eso queda para el PC de Juan.
 
 ## PART-084, 085 y 086 · la pantalla de inicio (lote 8)
 
@@ -338,3 +430,7 @@ ahora   y=958    no se ve          320 × 64
 ```
 
 El logo no cambió. La prueba alarga la ventana antes de buscarlo, como ya hace `pruebainterfaz` con la Ayuda, y sigue pidiendo lo mismo.
+
+CI de `73e6f02` (corridas 53107882332 y 53107882333): los cinco checks en verde. Con eso quedan marcadas PART-084, 085, 086 y 087.
+
+Puesta al día con main (`0056a20`, PR 6, 7, 9 y 8). El aviso del registro dañado (REG-019) sale en la pantalla de inicio si no hay una ronda en curso, y en la Ronda si la hay. nucleo en la nube: 331 pasan, 0 fallan, 4 ignoradas.
