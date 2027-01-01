@@ -1843,16 +1843,23 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
     // Con ese rol a la vista el menú ofrece ocultar: se oculta para probar el botón desde cero.
     let _ = renglon(i, "ronda", "Ocultar los paneles de los operadores", true);
     let mostrar = renglon(i, "ronda", "Mostrar los paneles de los operadores", true);
-    let abiertos = hasta(60, || {
-        !roles_ids.is_empty() && roles_ids.iter().all(|id| i.panel_de(id).is_some())
-    })
-    .await;
     let al_frente = |i: &Rc<Interfaz>| {
         i.ronda
             .borrow()
             .as_ref()
             .and_then(|r| r.visible.borrow().clone())
     };
+    // ESC-021: abren a la vez, y el primero pasa al frente cuando termina de cargar, aunque los demás ya existan.
+    let abiertos = hasta(60, || {
+        !roles_ids.is_empty()
+            && roles_ids.iter().all(|id| i.panel_de(id).is_some())
+            && i.ronda
+                .borrow()
+                .as_ref()
+                .is_some_and(|r| r.abriendo.borrow().is_empty())
+            && al_frente(i).as_ref() == roles_ids.first()
+    })
+    .await;
     let primero = al_frente(i);
     let otro = roles_ids
         .iter()

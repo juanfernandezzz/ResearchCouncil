@@ -13,6 +13,10 @@ permissions:
 jobs:
   medir:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pagina: [local, lenta]
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,7 +25,7 @@ jobs:
       - run: rustup update stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # «lenta»: el compositor aparece a los 2 s, como una página que carga por red, y la página retiene 50 MB.
-      - name: cuatro binarios
+      - name: los dos binarios
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'bin'; New-Item -ItemType Directory $bin | Out-Null
@@ -29,7 +33,11 @@ jobs:
           $lenta = '<script>{ const c = document.getElementById("compositor"); c.id = "cargando"; setTimeout(() => { c.id = "compositor"; }, 2000); window.__lastre = new Uint8Array(50e6).fill(1); }</script></body>'
           foreach ($v in @(@('antes', '4334b11'), @('ahora', $env:GITHUB_SHA))) {
             git checkout -q -f $v[1]; if ($LASTEXITCODE) { exit 1 }
-            foreach ($p in 'local', 'lenta') {
+            foreach ($p in '${{ matrix.pagina }}') {
+              # Sin la página que falla a propósito: su espera de 60 s tapaba la medición.
+              $prueba = 'crates/app/src/pruebaronda.rs'; $sucia = 'i.sucios.borrow_mut().insert("mistral".into());'
+              $c = [IO.File]::ReadAllText($prueba); if (-not $c.Contains($sucia)) { throw 'sin la página sucia' }
+              [IO.File]::WriteAllText($prueba, $c.Replace($sucia, ''))
               if ($p -eq 'lenta') {
                 $t = [IO.File]::ReadAllText($pagina)
                 if (-not $t.Contains('</body>')) { throw 'sin </body>' }
@@ -37,7 +45,7 @@ jobs:
               }
               cargo build --release -p app; if ($LASTEXITCODE) { exit 1 }
               Copy-Item target/release/ResearchCouncil.exe (Join-Path $bin "$($v[0])-$p.exe")
-              git checkout -q -f $v[1] -- $pagina
+              git checkout -q -f $v[1] -- $pagina $prueba
             }
           }
           Get-FileHash "$bin\*.exe" | Format-Table Hash, Path -AutoSize | Out-String -Width 200
@@ -66,8 +74,7 @@ jobs:
               else {
                 if ($mb -gt $pico) { $pico = $mb; $procs = $ps.Count }
                 $k = @([regex]::Matches($texto, '\{"tipo":"pegado"[^\n]*"etapa":"revision-pares","proveedorId":"([a-z]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique).Count
-                # Mistral llega con un mensaje a propósito y no se pega: son seis de siete.
-                if ($k -ge 6) { $ms = $t.ElapsedMilliseconds; break }
+                if ($k -ge 7) { $ms = $t.ElapsedMilliseconds; break }
               }
               Start-Sleep -Milliseconds 50
             }
@@ -78,7 +85,7 @@ jobs:
             $linea | Add-Content $csv; Write-Host $linea
             if ($ms -lt 0 -and (Test-Path $salida)) { Get-Content $salida -Tail 5 -Encoding UTF8 }
           }
-          foreach ($p in 'local', 'lenta') {
+          foreach ($p in '${{ matrix.pagina }}') {
             foreach ($n in 1..8) {
               $orden = if ($n % 2) { 'antes', 'ahora' } else { 'ahora', 'antes' }
               foreach ($v in $orden) { Correr $p $v $n }
@@ -88,5 +95,5 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: medida
+          name: medida-${{ matrix.pagina }}
           path: ${{ runner.temp }}/medida.csv

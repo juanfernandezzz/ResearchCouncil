@@ -55,7 +55,7 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 # Lote 7 · mejoras 1, 3, 4, 6, 7 y 8 (2026-12-31)
 
 - PART-090 a 093, sobre `4334b11` (PR 9). Juan eligió sumarlo al PR 8 (2027-01-01), que trae también la base del PR 9: entran antes los PR 6, 7 y 9.
-- El prompt del integrador cambió en su propio commit y en el de las correcciones: Juan aprueba el texto antes de fusionar. Está completo en el lote 7.
+- El prompt del integrador cambió en su propio commit y en el de las correcciones: Juan aprobó ese texto el 2027-01-01. Otro cambio en `prompt-integrador.ts` necesita otro sí.
 - `aviso-captura` lleva la etapa en que se guardó la respuesta, no la que se ve. Con otra etapa, la recaptura limpia no quita el aviso del informe.
 - `mostrar_rol` espera si la página de ese puesto se está abriendo (`Ronda.abriendo`): navegar antes corta la primera carga y deja un falso «no se pudo abrir».
 - El pegado sigue de a uno con el panel al frente; solo las conversaciones nuevas se abren a la vez.
