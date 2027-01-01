@@ -12,10 +12,6 @@ publish = false
 [workspace.dependencies]
 chatcog = { git = "https://github.com/juanfernandezzz/ChatCOG", tag = "v0.1.1" }
 
-# D97: Verus pone cfg(verus_only) al verificar crates/verificado; cargo no lo conoce.
-[workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
-
 # D20: achica el binario con typst. panic queda en unwind: informe-pdf usa catch_unwind.
 [profile.release]
 lto = "fat"

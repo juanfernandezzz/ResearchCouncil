@@ -13,7 +13,7 @@ permissions:
 jobs:
   names:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,3 +23,11 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BRANCH: ${{ github.head_ref }}
+      # Lo que compila el CI es lo que dice Cargo.lock: el motor sale del commit de su tag.
+      - name: el motor sale de su tag
+        run: |
+          if [ -n "$(git ls-files .cargo)" ]; then echo "::error::.cargo/ es de la máquina local: no se sube"; exit 1; fi
+          rustup update stable
+          cargo metadata --locked --format-version 1 > /dev/null
+      - name: la Ayuda nombra las licencias de todo lo que se enlaza
+        run: bash scripts/licencias.sh | diff crates/app/src/licencias.txt -

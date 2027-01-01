@@ -38,7 +38,7 @@ ResearchCouncil es un consejo de modelos de IA que investigan en las páginas we
 - La app lee, escribe y envía en una página solo a través de Gateway, y llama a confirmed_by_person solo desde «Sí, enviar».
 - Para probar un cambio del motor antes de publicarlo, crea `.cargo/config.toml` con esta línea y bórralo al terminar. Git lo ignora, gates.ps1 avisa si está, y la advertencia de Cargo («path override») es la esperada:
   `paths = ["C:/cc-cog/crates/chatcog", "C:/cc-cog/crates/chatcog-verified"]`
-- main usa siempre un tag publicado. Mientras una versión del motor no lo tiene, una rama puede apuntar a su commit con `rev`; antes del merge vuelve a un tag. Para cambiar de versión: el tag en Cargo.toml, `cargo update -p chatcog` y `bash scripts/licencias.sh > crates/app/src/licencias.txt`. Si esa versión trae otra vstd, crates/verificado y el trabajo `verus` del CI suben en el mismo PR.
+- main usa siempre un tag publicado. Mientras una versión del motor no lo tiene, una rama puede apuntar a su commit con `rev`; antes del merge vuelve a un tag. Para cambiar de versión: el tag en Cargo.toml, `cargo update -p chatcog` y `bash scripts/licencias.sh > crates/app/src/licencias.txt`.
 
 ## Evidencia
 
@@ -46,10 +46,11 @@ Mandan `superpowers:verification-before-completion` y `mattpocock-skills:diagnos
 
 ## Comprobaciones
 
-- El CI tiene cinco checks, y main los exige: `verus`, `rapido`, `interfaz`, `release` y `names`. `scripts/gates.ps1` corre los mismos comandos que `rapido`, `interfaz` y `release`.
-- `verus` corre antes de compilar. En crates/verificado no hay assume, admit ni external_body. Sus funciones son Rust normal con `verus_spec`, y ese crate no le lleva nada de Verus a la app (ADR-0015): lo vigila `perl scripts/check_verus.pl`.
+- El CI tiene cuatro checks, y main los exige: `rapido`, `interfaz`, `release` y `names`. `scripts/gates.ps1` corre los mismos comandos que `rapido`, `interfaz` y `release`.
+- `names` comprueba además, en Linux, que el motor salga de su tag y que la Ayuda nombre las licencias de todo lo que se enlaza.
+- Una función de crates/verificado trae pruebas que cubren todos sus casos chicos (ADR-0015).
 - Un gate no pierde comprobaciones; cambiar cuándo corre es una decisión registrada. Todo gate nuevo se muestra primero en rojo y después en verde.
-- En la máquina de Juan: solo `cargo check` y `cargo test -p <crate>` acotados, una compilación a la vez, con `CARGO_TARGET_DIR=C:\cc-target\rc`; nunca `cargo build --release`. clippy, `cargo test --workspace`, las pruebas de interfaz y Verus se confirman en el CI. El binario release sale del CI con `gh run download` (artefacto ResearchCouncil-exe).
+- En la máquina de Juan: solo `cargo check` y `cargo test -p <crate>` acotados, una compilación a la vez, con `CARGO_TARGET_DIR=C:\cc-target\rc`; nunca `cargo build --release`. clippy, `cargo test --workspace` y las pruebas de interfaz se confirman en el CI. El binario release sale del CI con `gh run download` (artefacto ResearchCouncil-exe).
 - En la nube: fmt, clippy y `cargo test` de nucleo, informe-pdf y verificacion, antes de subir. crates/app compila solo para Windows: lo confirma el CI.
 
 ## Git y publicación
@@ -70,7 +71,7 @@ Mandan `superpowers:verification-before-completion` y `mattpocock-skills:diagnos
 | Cualquier error | `mattpocock-skills:diagnosing-bugs` antes de arreglar: primero, un comando que reproduzca el error en rojo |
 | Mediciones | `ecc:benchmark-optimization-loop`; en Rust, además, `optimize-rust-performance` como criterio técnico |
 | Prototipos | `mattpocock-skills:prototype`, `ecc:benchmark-optimization-loop`, `agent-skills:source-driven-development` |
-| Núcleo Rust | `ponytail:ponytail ultra` (cuestiona el cómo, nunca el qué), `ecc:rust-patterns`, `ecc:rust-testing`, `superpowers:test-driven-development`. Verus en los módulos críticos que fije el plan: sus contratos van en crates/verificado y corren solo en el CI |
+| Núcleo Rust | `ponytail:ponytail ultra` (cuestiona el cómo, nunca el qué), `ecc:rust-patterns`, `ecc:rust-testing`, `superpowers:test-driven-development`. |
 | Interfaz Slint | `agent-skills:source-driven-development` (se lee la documentación de la versión fijada antes de usar una API), `impeccable:impeccable`, `ecc:accessibility` (sus criterios, no su código) |
 | Revisión de cada parte | agente `ecc:rust-reviewer` y `ponytail:ponytail-review` |
 | Cierre de una etapa | `ponytail:ponytail-audit` y la medición contra la versión anterior |

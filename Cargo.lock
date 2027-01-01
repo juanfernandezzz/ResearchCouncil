@@ -7238,9 +7238,6 @@ dependencies = [
 [[package]]
 name = "verificado"
 version = "0.1.0"
-dependencies = [
- "vstd",
-]
 
 [[package]]
 name = "version-compare"

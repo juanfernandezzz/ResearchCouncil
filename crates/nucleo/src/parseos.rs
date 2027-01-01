@@ -79,12 +79,12 @@ pub(crate) fn ci(s: &U, i: usize, lit: &str) -> bool {
             .all(|(&c, x)| c < 128 && (c as u8).eq_ignore_ascii_case(&x))
 }
 
-/// D97 (PART-063 AC1): la de verificado, demostrada con Verus.
+/// D97 (PART-063 AC1): la de verificado.
 pub(crate) fn saltar_blancos(s: &U, i: usize) -> usize {
     verificado::saltar_blancos(s, i)
 }
 
-/// Js.Trim. D97 (PART-063 AC1): el trozo lo elige verificado::trim, demostrada con Verus.
+/// Js.Trim. D97 (PART-063 AC1): el trozo lo elige verificado::trim.
 pub(crate) fn trim(s: &U) -> &U {
     let (i, j) = verificado::trim(s);
     &s[i..j]

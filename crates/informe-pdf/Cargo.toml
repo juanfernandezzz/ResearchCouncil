@@ -21,6 +21,3 @@ kurbo = "0.13.1"
 # PAN-014: la prueba cuenta los procesos hijos con el sistema operativo; el mismo windows que ya trae wry.
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
-
-[lints]
-workspace = true

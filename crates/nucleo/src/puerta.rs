@@ -1861,7 +1861,7 @@ impl Puerta {
         let motivo = datos::motivo_adjuntos_de(&self.specs, destino);
         let todos = self.archivos_para_etapa(etapa, destino, &origenes)?;
         // D97 (PART-062 AC4): ningún archivo de un investigador va a su propio destino y todo archivo de otro va
-        // (verificado::van_al_destino, demostrada con Verus). Un dueño fuera del pool nunca coincide con el destino.
+        // (verificado::van_al_destino). Un dueño fuera del pool nunca coincide con el destino.
         let duenos: Vec<usize> = todos
             .iter()
             .map(|a| {

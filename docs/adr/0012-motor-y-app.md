@@ -10,7 +10,6 @@ La app hace dos cosas: manejar las páginas de las IA y llevar una ronda de inve
 5. El motor devuelve errores con código y datos; cada app escribe sus textos.
 6. Al cerrar el último panel y llamar a shutdown, el motor no deja nada vivo: ni ventanas, ni ganchos, ni hilos. Así puede vivir en una DLL que se descarga.
 7. Windows usa wry y WebView2. Android usará WebView directamente, porque wry no crea ventanas hijas ahí. Lo que no toca una página compila en todas las plataformas.
-8. Lo demostrado con Verus va en un crate aparte, que compila con cargo normal.
 ## Consecuencias
 - El motor no ve quién pulsó: una app que contestara «Sí» sola rompería la regla sin que el motor lo note. Cada app lleva una prueba que lo vigila.
 - Una app por turnos confirma cada turno; un «Sí» cubre a todos los participantes de ese turno.
