@@ -1,19 +1,20 @@
 //! PRU-T19: `-pruebainterfaz RUTA -fase N`, el port de PruebaInterfaz.cs. Maneja los controles reales
 //! de la interfaz sobre una carpeta de prueba (-datos), nunca la real, con páginas locales en lugar de
 //! los proveedores. Tres fases, cada una en un arranque distinto con la misma carpeta:
-//! 1, primer arranque: las combinaciones inválidas se rechazan con su texto y no escriben nada; una
-//!    válida escribe el archivo; la sesión se deduce del compositor; se siembra una ronda en el registro.
-//! 2, al reabrir: la Ronda usa el consejo guardado y restaura la ronda activa; un cambio en Ajustes se
-//!    guarda, no toca la ronda abierta y se aplica al abandonarla.
-//! 3, al reabrir otra vez: el cambio sigue.
+//! 1, primer arranque: la sesión se deduce del compositor; en la pantalla de inicio se mueve a un proveedor con el
+//!    ratón y con el teclado, un puesto que no se puede dar dice por qué, sin un puesto no se empieza y las
+//!    distribuciones se guardan y se borran; se confirma y se empieza, y se siembra una ronda en el registro.
+//! 2, al reabrir: vuelve a la ronda en curso con su consejo; un reparto nuevo se guarda, no toca la ronda abierta y se
+//!    aplica al empezar la siguiente.
+//! 3, al reabrir sin una ronda en curso: la pantalla de inicio, con lo elegido y sin abrir páginas.
 
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use nucleo::ajustes;
-use nucleo::puerta::Puerta;
-use nucleo::ronda::{self, RolesElegidos};
+use nucleo::inicio::{self, Reparto};
+use nucleo::ronda;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
 
@@ -21,7 +22,6 @@ use crate::autoprueba::Anotador;
 use crate::interfaz::Interfaz;
 
 // En un orden distinto al de la lista: el elegido es el que se guarda y el de la ronda.
-// PART-055 (AC5): solo los de clase investigador.
 const INVESTIGADORES_ESPERADOS: [&str; 6] =
     ["gemini", "chatgpt", "claude", "grok", "mistral", "muse"];
 
@@ -64,22 +64,55 @@ fn seleccion(i: &Interfaz) -> std::path::PathBuf {
     i.datos.join(ronda::ARCHIVO_SELECCION)
 }
 
-/// El lugar de {id} en las listas de los roles (PART-055: solo los de clase operador).
-fn indice(i: &Interfaz, id: &str) -> i32 {
-    i.ids_op
-        .iter()
-        .position(|c| c == id)
-        .map_or(-1, |p| p as i32)
+fn reparto_de(investigan: &[&str], integra: &str, verifican: &[&str], redacta: &str) -> Reparto {
+    let lista = |v: &[&str]| v.iter().map(|id| id.to_string()).collect();
+    Reparto {
+        investigan: lista(investigan),
+        integra: integra.into(),
+        verifican: lista(verifican),
+        redacta: redacta.into(),
+    }
 }
 
-fn poner(i: &Interfaz, investigadores: &[&str], ri: &str, v1: &str, v2: &str, rr: &str) {
-    i.poner_investigadores(investigadores);
-    i.ui.set_idx_integrador(indice(i, ri));
-    i.ui.set_idx_verificador1(indice(i, v1));
-    i.ui.set_idx_verificador2(indice(i, v2));
-    // PART-056: estas combinaciones van con dos verificadores («Ninguno» de verificador 3).
-    i.ui.set_idx_verificador3(0);
-    i.ui.set_idx_redactor(indice(i, rr));
+/// Los puestos de esta prueba, con dos verificadores (PART-056): Kimi integra y redacta.
+fn esperado(investigan: &[&str]) -> Reparto {
+    reparto_de(investigan, "kimi", &["qwen", "deepseek"], "kimi")
+}
+
+/// Cada caja de la pantalla de inicio, como la ve la persona: «Integra: Kimi».
+fn cajas(i: &Interfaz) -> String {
+    let ui = &i.ui;
+    ui.get_grupos_izquierda()
+        .iter()
+        .chain(ui.get_grupos_derecha().iter())
+        .map(|g| {
+            let gente: Vec<String> = g.gente.iter().map(|p| p.nombre.to_string()).collect();
+            format!("{}: {}", g.titulo, gente.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// El consejo que quedó escrito en el archivo.
+fn guardado(i: &Interfaz) -> Option<Reparto> {
+    let contenido = std::fs::read_to_string(seleccion(i)).ok()?;
+    let c: Vec<&str> = i.conocidos.iter().map(String::as_str).collect();
+    let roles = ronda::leer_roles(Some(&contenido), &c);
+    let investigan = ronda::leer_investigadores(Some(&contenido), &c, &c, &roles);
+    Some(Reparto::de(&investigan, &roles))
+}
+
+/// «Empezar con Investigación completa» y «Sí, empezar»; dice si quedó en la Ronda.
+async fn empezar_y_confirmar(i: &Rc<Interfaz>) -> bool {
+    let ui = &i.ui;
+    ui.invoke_pedir_empezar();
+    hasta(5, || ui.get_capa_abierta()).await;
+    if ui.get_dialogo_titulo() != inicio::CONFIRMAR_TITULO {
+        return false;
+    }
+    ui.invoke_dialogo_aceptar();
+    hasta(30, || ui.get_seccion() == "ronda" && !ui.get_ocupado()).await;
+    ui.get_seccion() == "ronda"
 }
 
 fn estado_cuenta(i: &Interfaz, id: &str) -> String {
@@ -138,117 +171,259 @@ async fn tecla(ui: &crate::ventana::Ventana, k: Key) {
     esperar(50).await;
 }
 
-/// PART-044 (C1): las opciones de los investigadores, el defecto (RON-002) y el recorrido de arriba abajo con Tab:
-/// una flecha abajo cambia el Elegir con el foco, así se ve cuál lo tiene.
-async fn comprobar_los_elegir(a: &mut Anotador, i: &Rc<Interfaz>) {
+/// Pulsa en un punto, mueve el puntero hasta otro y suelta.
+async fn arrastrar(ui: &crate::ventana::Ventana, desde: (f32, f32), a: (f32, f32)) {
+    let w = ui.window();
+    let en = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: en(desde),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: en(desde),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: en((desde.0, desde.1 + 10.0)),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved { position: en(a) });
+    // Lo que queda debajo del puntero se resuelve en la vuelta siguiente, como con un ratón de verdad.
+    esperar(100).await;
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: en(a),
+        button,
+    });
+    esperar(200).await;
+}
+
+/// El motivo de un renglón de «Mover a…»; vacío si se puede y None si no se ofrece.
+fn motivo_de(i: &Rc<Interfaz>, id: &str, renglon: &str) -> Option<String> {
+    i.abrir_menu(&format!("puesto:{id}"));
+    let motivo = i
+        .menu
+        .iter()
+        .find(|r| r.texto == renglon)
+        .map(|r| r.motivo.to_string());
+    i.ui.set_menu_abierto(false);
+    motivo
+}
+
+/// RON-023 a RON-026: la pantalla de inicio, con el ratón, con el teclado y con el menú.
+async fn comprobar_el_inicio(a: &mut Anotador, i: &Rc<Interfaz>) {
     let ui = &i.ui;
-    let opciones: Vec<String> = ui
-        .get_nombres_investigador()
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let defecto = i.investigadores_elegidos();
+    let recomendada = "Investigan (7): ChatGPT,Gemini,Claude,Grok,Mistral,Muse,Consensus | Integra: Kimi | Verifican (3): Qwen,DeepSeek,Perplexity | Redacta: GLM | No participan (0): ";
     a.anotar(
-        opciones.len() == i.ids_inv.len() + 1
-            && opciones.starts_with(&["Ninguno".into(), "ChatGPT".into(), "Claude".into()])
-            && defecto == ronda::INVESTIGADORES_POR_DEFECTO,
-        "los siete Elegir: «Ninguno», el orden de las specs y el defecto",
-        &format!("[{}]; elegidos [{}]", opciones.join(","), defecto.join(",")),
+        cajas(i) == recomendada
+            && ui.get_distribucion() == "Recomendada"
+            && ui.get_falta().is_empty()
+            && ui.get_flujo_nombre() == "Investigación completa",
+        "la pantalla de inicio abre con la distribución «Recomendada»",
+        &format!("{}; «{}»", cajas(i), ui.get_distribucion()),
     );
-    // PART-056 (AC2): el verificador 3 ofrece «Ninguno» y los operadores, y por defecto es Perplexity.
-    let v3: Vec<String> = ui
-        .get_nombres_verificador3()
+    // RON-026: la marca de cada proveedor dice con palabras lo que dice el color.
+    let sin: Vec<String> = ui
+        .get_grupos_izquierda()
         .iter()
-        .map(|s| s.to_string())
+        .chain(ui.get_grupos_derecha().iter())
+        .flat_map(|g| g.gente.iter().collect::<Vec<_>>())
+        .filter(|p| p.marca == "Sin skills" && p.skills == "no")
+        .map(|p| p.nombre.to_string())
         .collect();
-    let elegido = usize::try_from(ui.get_idx_verificador3())
-        .ok()
-        .and_then(|n| v3.get(n).cloned())
-        .unwrap_or_default();
     a.anotar(
-        v3.first().map(String::as_str) == Some("Ninguno")
-            && v3.len() == i.ids_op.len() + 1
-            && elegido == "Perplexity"
-            && ui.get_etiquetas_rol().row_count() == 5,
-        "el verificador 3: «Ninguno», los operadores y Perplexity por defecto",
-        &format!("[{}]; elegido «{elegido}»", v3.join(",")),
+        sin == ["Consensus", "Qwen", "DeepSeek", "Perplexity", "GLM"],
+        "cada proveedor dice si es con skills o sin skills",
+        &format!("sin skills [{}]", sin.join(",")),
     );
-    let plazas = || -> Vec<i32> { i.plazas.iter().map(|p| p.indice).collect() };
-    let (antes, integrador) = (plazas(), ui.get_idx_integrador());
-    ui.invoke_enfocar(SharedString::from("formulario"));
-    esperar(50).await;
-    tecla(ui, Key::DownArrow).await;
-    for _ in 0..6 {
-        tecla(ui, Key::Tab).await;
-    }
-    // PART-055: el investigador 7 por defecto (Consensus) es la última opción: ahí la flecha es hacia arriba.
-    tecla(ui, Key::UpArrow).await;
-    tecla(ui, Key::Tab).await;
-    tecla(ui, Key::DownArrow).await;
-    let despues = plazas();
-    let mut esperado = antes.clone();
-    if let Some(x) = esperado.get_mut(0) {
-        *x += 1;
-    }
-    if let Some(x) = esperado.get_mut(6) {
-        *x -= 1;
-    }
+
+    // RON-024, con el ratón: ChatGPT sobre Kimi se intercambian en un solo paso.
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1000.0));
+    esperar(400).await;
+    let (x, y, ancho) = (ui.get_grupos_x(), ui.get_grupos_y(), ui.get_grupos_ancho());
+    arrastrar(ui, (x + 60.0, y + 80.0), (x + ancho * 0.75, y + 80.0)).await;
+    let r = i.reparto.borrow().clone();
     a.anotar(
-        despues == esperado && ui.get_idx_integrador() == integrador + 1,
-        "F4 y Tab: investigador 1, hasta el 7 y de ahí al integrador",
+        r.integra == "chatgpt"
+            && r.investigan.first().map(String::as_str) == Some("kimi")
+            && ui.get_mensaje_inicio() == "ChatGPT integra. Kimi investiga."
+            && ui.get_distribucion() == "Sin guardar"
+            && guardado(i).as_ref() == Some(&r),
+        "arrastrar a un proveedor sobre otro los intercambia y queda guardado",
         &format!(
-            "antes {antes:?} / {integrador}; después {despues:?} / {}",
-            ui.get_idx_integrador()
+            "cajas en {x},{y} de {ancho}; «{}»; {}",
+            ui.get_mensaje_inicio(),
+            cajas(i)
         ),
     );
 
-    // PART-055 (AC5), con teclado real: la flecha recorre en el investigador 1 solo los de clase investigador, y en
-    // el integrador solo los de clase operador.
-    let de_clase = |clase: &str| -> Vec<String> {
-        let mut v: Vec<String> = nucleo::datos::ids_de_clase(&i.specs, clase)
-            .iter()
-            .map(|id| chatcog::specs::provider_name(id))
-            .collect();
-        v.sort();
-        v
-    };
-    let (mut por_inv, mut por_op) = (Vec::new(), Vec::new());
-    ui.invoke_enfocar(SharedString::from("formulario"));
-    esperar(50).await;
-    for _ in 0..opciones.len() {
-        tecla(ui, Key::UpArrow).await;
-    }
-    for _ in 0..opciones.len() {
-        tecla(ui, Key::DownArrow).await;
-        por_inv.push(opcion(ui.get_nombres_investigador(), plazas()[0]));
-    }
-    for _ in 0..7 {
-        tecla(ui, Key::Tab).await;
-    }
-    for _ in 0..ui.get_nombres().row_count() {
-        tecla(ui, Key::UpArrow).await;
-    }
-    por_op.push(opcion(ui.get_nombres(), ui.get_idx_integrador()));
-    for _ in 0..ui.get_nombres().row_count() {
-        tecla(ui, Key::DownArrow).await;
-        por_op.push(opcion(ui.get_nombres(), ui.get_idx_integrador()));
-    }
-    let limpio = |mut v: Vec<String>| {
-        v.retain(|n| n != "Ninguno" && !n.is_empty());
-        v.sort();
-        v.dedup();
-        v
-    };
-    let (por_inv, por_op) = (limpio(por_inv), limpio(por_op));
+    // Soltar sobre el pie fijo, con una caja tapada debajo, no mueve a nadie.
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 600.0));
+    esperar(400).await;
+    let (x, y, ancho) = (ui.get_grupos_x(), ui.get_grupos_y(), ui.get_grupos_ancho());
+    arrastrar(ui, (x + 60.0, y + 80.0), (x + ancho * 0.75, 585.0)).await;
     a.anotar(
-        por_inv == de_clase("investigador") && por_op == de_clase("operador"),
-        "con el teclado, cada Elegir recorre solo los de su clase",
+        *i.reparto.borrow() == r,
+        "soltar donde no se ve ningún lugar no mueve a nadie",
+        &cajas(i),
+    );
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1000.0));
+    esperar(400).await;
+
+    // Con el teclado: F4 lleva a «Distribución», dos Tab a «Mover a…» de Kimi, el primero de los que investigan. Al
+    // elegir, el foco sigue al proveedor a su lugar nuevo.
+    ui.invoke_enfocar(SharedString::from("inicio"));
+    esperar(100).await;
+    for k in [Key::Tab, Key::Tab, Key::Return] {
+        tecla(ui, k).await;
+    }
+    hasta(5, || ui.get_menu_abierto()).await;
+    let abrio = ui.get_menu_abierto();
+    let primero = i.menu.row_data(0).map(|r| (r.grupo, r.texto));
+    esperar(200).await;
+    for k in [Key::Tab, Key::Return] {
+        tecla(ui, k).await;
+    }
+    hasta(5, || !ui.get_menu_abierto()).await;
+    esperar(300).await;
+    let despues = cajas(i);
+    tecla(ui, Key::Return).await;
+    hasta(5, || ui.get_menu_abierto()).await;
+    let vuelve = i.menu.row_data(0).map(|r| r.grupo.to_string());
+    tecla(ui, Key::Escape).await;
+    hasta(5, || !ui.get_menu_abierto()).await;
+    a.anotar(
+        abrio
+            && primero
+                .as_ref()
+                .is_some_and(|(g, t)| g == "Mover a Kimi" && t == "Integrar")
+            && despues == recomendada
+            && ui.get_distribucion() == "Recomendada"
+            && vuelve.as_deref() == Some("Mover a Kimi"),
+        "con el teclado, «Mover a…» hace lo mismo y el foco sigue al proveedor",
+        &format!("menú {abrio} {primero:?}; {despues}; al volver, {vuelve:?}"),
+    );
+
+    // RON-024: un puesto que la página no puede tomar se ofrece apagado, con el motivo, y no mueve a nadie.
+    let antes = i.reparto.borrow().clone();
+    let motivo = motivo_de(i, "consensus", "Integrar").unwrap_or_default();
+    i.mover_puesto("consensus", &inicio::Movimiento::A(inicio::Grupo::Integra));
+    a.anotar(
+        motivo
+            == "Consensus no puede tener un puesto: su página admite 10.000 caracteres por mensaje."
+            && ui.get_mensaje_inicio() == motivo.as_str()
+            && ui.get_mensaje_inicio_problema()
+            && *i.reparto.borrow() == antes
+            && motivo_de(i, "claude", "Integrar").as_deref() == Some(""),
+        "un puesto que no se puede dar dice por qué y no mueve a nadie",
+        &format!("«{motivo}»; {}", cajas(i)),
+    );
+
+    // RON-023: sin un puesto no se empieza ni se guarda, y se dice cuál falta.
+    let archivo = guardado(i);
+    let mut casos = Vec::new();
+    let dos = ["chatgpt", "gemini"];
+    for (r, falta) in [
+        (
+            reparto_de(&[], "kimi", &["qwen", "glm"], "kimi"),
+            ronda::ERROR_POCOS_INVESTIGADORES,
+        ),
+        (
+            reparto_de(&["chatgpt"], "kimi", &["qwen", "glm"], "kimi"),
+            ronda::ERROR_POCOS_INVESTIGADORES,
+        ),
+        (
+            reparto_de(&dos, "", &["qwen", "glm"], "kimi"),
+            "Falta quien integra.",
+        ),
+        (
+            reparto_de(&dos, "kimi", &["qwen"], "kimi"),
+            "Faltan verificadores: son dos o tres.",
+        ),
+        (
+            reparto_de(&dos, "kimi", &["qwen", "glm"], ""),
+            "Falta quien redacta.",
+        ),
+    ] {
+        i.poner_reparto(r, "");
+        ui.invoke_pedir_empezar();
+        esperar(50).await;
+        let dicho = ui.get_falta().to_string();
+        casos.push((
+            dicho == falta && !ui.get_capa_abierta() && guardado(i) == archivo,
+            dicho,
+        ));
+    }
+    a.anotar(
+        archivo.is_some() && casos.iter().all(|(bien, _)| *bien),
+        "con un puesto vacío no se empieza ni se guarda, y dice cuál falta",
+        &format!("{casos:?}"),
+    );
+
+    // RON-025: guardar con nombre, volver a «Recomendada», usar la guardada, reemplazarla solo con permiso y borrarla.
+    let mio = esperado(&INVESTIGADORES_ESPERADOS);
+    i.poner_reparto(mio.clone(), "");
+    let guardar = async |nombre: &str| {
+        ui.invoke_guardar_distribucion();
+        hasta(5, || ui.get_capa_abierta() && ui.get_dialogo_con_campo()).await;
+        ui.set_dialogo_campo(nombre.into());
+        ui.invoke_dialogo_aceptar();
+        esperar(200).await;
+    };
+    let elegir = async |renglon: &str| {
+        i.abrir_menu("distribucion");
+        let fila = i.menu.iter().position(|r| r.texto == renglon);
+        ui.set_menu_abierto(false);
+        if let Some(f) = fila {
+            i.menu_item(f as i32);
+        }
+        esperar(100).await;
+        fila.is_some()
+    };
+    guardar("De la prueba").await;
+    let con_nombre = ui.get_distribucion().to_string();
+    let vuelve = elegir("Recomendada").await && cajas(i) == recomendada;
+    let usa = elegir("De la prueba").await && *i.reparto.borrow() == mio;
+    a.anotar(
+        con_nombre == "De la prueba"
+            && vuelve
+            && usa
+            && ui.get_mensaje_inicio() == "Distribución «De la prueba» en uso.",
+        "una distribución se guarda con nombre y se vuelve a usar",
         &format!(
-            "investigador 1 [{}]; integrador [{}]",
-            por_inv.join(","),
-            por_op.join(",")
+            "«{con_nombre}»; vuelve {vuelve}; la usa {usa}; «{}»",
+            ui.get_mensaje_inicio()
         ),
     );
+    elegir("Recomendada").await;
+    guardar("de la  PRUEBA").await;
+    let pregunta = ui.get_dialogo_titulo().to_string();
+    let abierto = ui.get_capa_abierta();
+    // El foco pasa al diálogo nuevo, en «Cancelar»: Enter no reemplaza nada.
+    tecla(ui, Key::Return).await;
+    hasta(5, || !ui.get_capa_abierta()).await;
+    let abierto = abierto && !ui.get_capa_abierta();
+    let intacta = elegir("De la prueba").await && *i.reparto.borrow() == mio;
+    let borra = elegir("Borrar «De la prueba»…").await && ui.get_capa_abierta();
+    ui.invoke_dialogo_aceptar();
+    esperar(200).await;
+    let borrada = !elegir("De la prueba").await;
+    a.anotar(
+        abierto
+            && pregunta == "Ya existe «De la prueba»"
+            && intacta
+            && borra
+            && borrada
+            && *i.reparto.borrow() == mio
+            && ui.get_distribucion() == "Sin guardar",
+        "reemplazar una distribución se pregunta, y borrarla no cambia los puestos",
+        &format!(
+            "«{pregunta}»; intacta {intacta}; borra {borra}, borrada {borrada}; {}",
+            cajas(i)
+        ),
+    );
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    esperar(200).await;
 }
 
 /// PART-044 (C4): con el riel a la vista hay un primario, y se pinta #00FFFF, no con el acento de Windows.
@@ -278,7 +453,7 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
             && !ui.get_riel_visible(),
         "primer arranque",
         &format!(
-            "sin archivo de selección arranca la guía, sin riel (sección visible: {})",
+            "sin archivo de selección arranca la bienvenida, sin riel (sección visible: {})",
             if ui.get_seccion() == "ajustes" {
                 "configuración"
             } else {
@@ -287,9 +462,14 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         ),
     );
     a.anotar(
-        ui.get_texto_paso_guia() == "Paso 1 de 2: tu consejo" && ui.get_paso_guia() == 1,
-        "paso 1",
-        &ui.get_texto_paso_guia(),
+        ui.get_titulo_ajustes() == ajustes::TITULO_BIENVENIDA
+            && i.cuentas.row_count() >= i.conocidos.len(),
+        "la bienvenida pide entrar a la cuenta de cada proveedor",
+        &format!(
+            "«{}», {} cuentas",
+            ui.get_titulo_ajustes(),
+            i.cuentas.row_count()
+        ),
     );
 
     // T24: F1 llevaba a la Ayuda, y en la clase ancha, sin riel, la persona quedaba sin salida.
@@ -309,114 +489,6 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         ),
     );
 
-    comprobar_los_elegir(a, i).await;
-
-    type Combinacion<'a> = (&'a [&'a str], &'a str, &'a str, &'a str, &'a str, String);
-    let dos = ["chatgpt", "gemini"];
-    // PART-055: «uno en dos lugares» ya no se arma con las listas, que ofrecen cada clase por separado; lo prueba el núcleo.
-    let invalidas: [Combinacion; 6] = [
-        (
-            &[],
-            "deepseek",
-            "glm",
-            "qwen",
-            "deepseek",
-            ronda::ERROR_POCOS_INVESTIGADORES.into(),
-        ),
-        (
-            &["chatgpt"],
-            "deepseek",
-            "glm",
-            "qwen",
-            "deepseek",
-            ronda::ERROR_POCOS_INVESTIGADORES.into(),
-        ),
-        (
-            &dos,
-            "deepseek",
-            "glm",
-            "glm",
-            "deepseek",
-            ronda::ERROR_VERIFICADORES_IGUALES.into(),
-        ),
-        (
-            &dos,
-            "glm",
-            "glm",
-            "qwen",
-            "glm",
-            ronda::ERROR_ROLES_IGUALES.into(),
-        ),
-        (
-            &dos,
-            "deepseek",
-            "glm",
-            "qwen",
-            "qwen",
-            ronda::ERROR_REDACTOR_VERIFICADOR.into(),
-        ),
-        (
-            &["chatgpt", "chatgpt"],
-            "deepseek",
-            "glm",
-            "qwen",
-            "deepseek",
-            ronda::error_dos_lugares("chatgpt"),
-        ),
-    ];
-    for (m, ri, v1, v2, rr, error) in invalidas {
-        poner(i, m, ri, v1, v2, rr);
-        ui.invoke_guardar();
-        esperar(50).await;
-        let mensaje = ui.get_mensaje();
-        let escrito = seleccion(i).exists();
-        a.anotar(
-            mensaje == error && ui.get_mensaje_problema() && !escrito,
-            "combinación inválida",
-            &format!(
-                "[{}] {ri}/{v1}/{v2}/{rr}: \"{mensaje}\"{}",
-                m.join(","),
-                if escrito {
-                    " y escribió el archivo"
-                } else {
-                    ""
-                }
-            ),
-        );
-    }
-
-    poner(
-        i,
-        &INVESTIGADORES_ESPERADOS,
-        "kimi",
-        "qwen",
-        "deepseek",
-        "kimi",
-    );
-    ui.invoke_guardar();
-    esperar(50).await;
-    let contenido = std::fs::read_to_string(seleccion(i)).ok();
-    let c: Vec<&str> = i.conocidos.iter().map(String::as_str).collect();
-    let leidos = ronda::leer_seleccion(contenido.as_deref(), &c);
-    let roles = ronda::leer_roles(contenido.as_deref(), &c);
-    let investigadores = ronda::leer_investigadores(contenido.as_deref(), &c, &c, &roles);
-    let cargados = ronda::consejo(&c, &INVESTIGADORES_ESPERADOS, &roles);
-    let mensaje = ui.get_mensaje();
-    a.anotar(
-        leidos.as_ref() == Some(&cargados)
-            && investigadores == INVESTIGADORES_ESPERADOS
-            && roles == RolesElegidos::new("kimi", "qwen", "deepseek", "kimi")
-            && mensaje == "Guardado.",
-        "combinación válida",
-        &format!(
-            "\"{mensaje}\"; archivo: {}",
-            contenido
-                .as_deref()
-                .map_or("no existe".into(), |t| t.replace('\n', " "))
-        ),
-    );
-    a.anotar(ui.get_paso_guia() == 2, "paso 2", &ui.get_texto_paso_guia());
-
     let con_sesion = entrar_y_esperar(i, "chatgpt").await;
     a.anotar(
         con_sesion == "Sesión abierta",
@@ -432,31 +504,21 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     );
     ui.invoke_volver();
 
-    // Una ronda en el registro, para que el arranque siguiente la restaure.
-    let pool = investigadores;
-    let mut puerta = Puerta::new(
-        i.datos.clone(),
-        Box::new(crate::nuevo_id),
-        Box::new(SystemTime::now),
-        leidos.unwrap_or_default(),
-        roles,
-        pool,
-    );
-    puerta
-        .abrir_ronda("Pregunta de prueba de T19")
-        .map_err(|e| format!("no se pudo sembrar la ronda: {e}"))?;
-    drop(puerta);
-
     ui.invoke_empezar();
-    esperar(200).await;
+    hasta(30, || ui.get_seccion() == "inicio" && !ui.get_ocupado()).await;
     // En la clase compacta (el teléfono) no hay riel: se navega con el botón Menú, que abre el cajón (D3).
     let compacta = ui.get_compacta();
     let navegacion = compacta || ui.get_riel_visible();
+    let abiertas = i.ronda.borrow().as_ref().map(|r| r.paneles().len());
     a.anotar(
-        ui.get_seccion() == "ronda" && !ui.get_primer_arranque() && navegacion,
-        "fin de la guía",
+        ui.get_seccion() == "inicio"
+            && !ui.get_primer_arranque()
+            && navegacion
+            && abiertas == Some(0)
+            && seleccion(i).exists(),
+        "fin de la bienvenida",
         &format!(
-            "la Ronda queda a la vista, con {}",
+            "la pantalla de inicio queda a la vista, con {} y sin abrir páginas ({abiertas:?})",
             if compacta {
                 "el botón del cajón"
             } else {
@@ -464,13 +526,58 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
             }
         ),
     );
+    ui.invoke_ir(SharedString::from("ronda"));
+    esperar(100).await;
+    a.anotar(
+        ui.get_seccion() == "inicio",
+        "sin una ronda empezada, «Ronda» es la pantalla de inicio",
+        &ui.get_seccion(),
+    );
+    comprobar_el_inicio(a, i).await;
+
+    // RON-023: el resumen antes de empezar; «Volver» no empieza nada.
+    let mio = esperado(&INVESTIGADORES_ESPERADOS);
+    ui.invoke_pedir_empezar();
+    hasta(5, || ui.get_capa_abierta()).await;
+    let resumen = ui.get_dialogo_texto().to_string();
+    let (titulo, volver) = (
+        ui.get_dialogo_titulo().to_string(),
+        ui.get_dialogo_cancelar_texto().to_string(),
+    );
+    ui.invoke_dialogo_cancelar();
+    esperar(200).await;
+    a.anotar(
+        titulo == "¿Seguro que quieres empezar con Investigación completa?"
+            && volver == "Volver"
+            && resumen.starts_with("Investigan (6): Gemini, ChatGPT, Claude, Grok, Mistral y Muse.\nIntegra y redacta: Kimi.\nVerifican (2): Qwen y DeepSeek.\nMensajes en total: 16, si nadie se retira.\nSesiones: 1 iniciada; sin iniciar: Claude; 7 sin comprobar.")
+            && resumen.ends_with("Todavía no se envía nada.")
+            && ui.get_seccion() == "inicio"
+            && *i.reparto.borrow() == mio
+            && guardado(i).as_ref() == Some(&mio),
+        "la confirmación resume los puestos y «Volver» no empieza nada",
+        &format!("«{titulo}», «{volver}»: {}", resumen.replace('\n', " / ")),
+    );
+    let en_la_ronda = empezar_y_confirmar(i).await;
+    a.anotar(
+        en_la_ronda && ui.get_paso_texto() == "Pegar la pregunta en los paneles",
+        "«Sí, empezar» lleva a la Ronda",
+        &format!("sección «{}», «{}»", ui.get_seccion(), ui.get_paso_texto()),
+    );
     comprobar_enfasis(a, i);
     comprobar_ronda(
         a,
         i,
-        "ronda con el consejo recién guardado",
+        "ronda con los puestos recién elegidos",
         &INVESTIGADORES_ESPERADOS,
     );
+
+    // Una ronda en el registro, para que el arranque siguiente la restaure.
+    let r = i.ronda.borrow().clone().ok_or("sin ronda")?;
+    r.nucleo
+        .pedir(|p| p.abrir_ronda("Pregunta de prueba de T19").map(|_| ()))
+        .await
+        .and_then(|v| v.map_err(|e| e.to_string()))
+        .map_err(|e| format!("no se pudo sembrar la ronda: {e}"))?;
 
     // IFZ-014: la ronda sembrada aparece en el historial, sin informe.
     ui.invoke_ir(SharedString::from("historial"));
@@ -504,10 +611,11 @@ async fn fase1(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
 
 async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     let ui = &i.ui;
+    hasta(30, || ui.get_seccion() == "ronda").await;
     a.anotar(
         !ui.get_primer_arranque() && ui.get_seccion() == "ronda",
         "reabrir",
-        "con archivo de selección arranca en la Ronda, sin la guía",
+        "con una ronda en curso arranca en la Ronda, sin la bienvenida",
     );
     let tema = opcion(ui.get_nombres_tema(), ui.get_idx_tema());
     let tamano = opcion(ui.get_nombres_tamano(), ui.get_idx_tamano());
@@ -519,7 +627,7 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     comprobar_ronda(
         a,
         i,
-        "el consejo guardado se aplica al reabrir",
+        "la ronda en curso vuelve con sus puestos",
         &INVESTIGADORES_ESPERADOS,
     );
     hasta(10, || ui.get_paso_texto() == "Capturar todos (0)").await;
@@ -533,24 +641,6 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
 
     ui.invoke_ir(SharedString::from("ajustes"));
     esperar(50).await;
-    let investigadores = i.investigadores_elegidos();
-    let nombre = |idx: i32| opcion(ui.get_nombres(), idx);
-    let (ri, v1, v2, rr) = (
-        nombre(ui.get_idx_integrador()),
-        nombre(ui.get_idx_verificador1()),
-        nombre(ui.get_idx_verificador2()),
-        nombre(ui.get_idx_redactor()),
-    );
-    a.anotar(
-        ui.get_seccion() == "ajustes"
-            && investigadores == INVESTIGADORES_ESPERADOS
-            && ri == "Kimi"
-            && v1 == "Qwen"
-            && v2 == "DeepSeek"
-            && rr == "Kimi",
-        "ajustes con lo guardado",
-        &format!("[{}] {ri}/{v1}/{v2}/{rr}", investigadores.join(",")),
-    );
     let ruta = ui.get_ruta_datos();
     a.anotar(
         ui.get_seccion() == "ajustes" && ruta == i.datos.display().to_string(),
@@ -558,24 +648,15 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         &ruta,
     );
 
+    // RON-023: los puestos elegidos quedan para la ronda siguiente.
+    let elegido = i.reparto.borrow().clone();
     let sin_grok = sin_grok();
-    i.poner_investigadores(&sin_grok);
-    ui.invoke_guardar();
-    esperar(50).await;
-    let mensaje = ui.get_mensaje();
+    let nuevo = esperado(&sin_grok);
+    i.poner_reparto(nuevo.clone(), "");
     a.anotar(
-        mensaje == ajustes::CONSEJO_GUARDADO,
-        "cambio guardado",
-        &mensaje,
-    );
-
-    // PART-055 (AC5): Muse es de clase investigador: no se ofrece de integrador, verificador ni redactor.
-    let muse_de_operador = indice(i, "muse") >= 0 || ui.get_nombres().iter().any(|n| n == "Muse");
-    let muse_investiga = ui.get_nombres_investigador().iter().any(|n| n == "Muse");
-    a.anotar(
-        !muse_de_operador && muse_investiga,
-        "Muse se ofrece de investigador y no de operador",
-        &format!("de operador {muse_de_operador}; de investigador {muse_investiga}"),
+        elegido == esperado(&INVESTIGADORES_ESPERADOS) && guardado(i) == Some(nuevo),
+        "al reabrir siguen los puestos elegidos, y un cambio se guarda",
+        &format!("al reabrir {elegido:?}; guardado {:?}", guardado(i)),
     );
 
     // D25: un cambio de apariencia se guarda y avisa; el tema no cambia antes de reabrir.
@@ -596,7 +677,7 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     comprobar_ronda(
         a,
         i,
-        "con una ronda abierta, el consejo guardado no la cambia",
+        "con una ronda abierta, los puestos nuevos no la cambian",
         &INVESTIGADORES_ESPERADOS,
     );
     // Para la fase 3: un archivo con el tema y sin el tamaño; el tema se conserva.
@@ -605,9 +686,18 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         "{\"tema\":\"oscuro\"}",
     )
     .map_err(|e| e.to_string())?;
-    // RON-021: al abandonar la ronda se aplica el consejo guardado, sin reabrir.
+    // RON-021: al abandonar la ronda se vuelve a la pantalla de inicio, y la siguiente lleva los puestos nuevos.
+    hasta(30, || !ui.get_ocupado()).await;
     i.dialogo_abandonar();
     ui.invoke_dialogo_aceptar();
+    hasta(30, || ui.get_seccion() == "inicio" && !ui.get_ocupado()).await;
+    let al_inicio = ui.get_seccion() == "inicio" && ui.get_mensaje_inicio() == ronda::ABANDONADA;
+    let empezo = empezar_y_confirmar(i).await;
+    a.anotar(
+        al_inicio && empezo,
+        "al abandonar la ronda se vuelve a la pantalla de inicio",
+        &format!("inicio {al_inicio}; empezó otra {empezo}"),
+    );
     // La fila al frente se marca en el refresco que sigue a las filas nuevas.
     let lista = |i: &Interfaz| {
         i.filas.iter().filter(|f| !f.rol).count() == sin_grok.len()
@@ -616,7 +706,12 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     hasta(30, || lista(i) && !ui.get_ocupado()).await;
     // En la etapa Pregunta aparece el campo de la pregunta y baja la lista: se arrastra cuando ya está en su sitio.
     esperar(300).await;
-    comprobar_ronda(a, i, "el cambio se aplica al abandonar la ronda", &sin_grok);
+    comprobar_ronda(
+        a,
+        i,
+        "la ronda siguiente lleva los puestos nuevos",
+        &sin_grok,
+    );
     arrastrar_una_fila(a, i).await;
     Ok(())
 }
@@ -725,13 +820,38 @@ fn sin_grok() -> Vec<&'static str> {
 
 async fn fase3(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     let ui = &i.ui;
+    // RON-023: sin una ronda en curso, la app abre en la pantalla de inicio, con lo elegido y sin ninguna página.
+    hasta(30, || ui.get_seccion() == "inicio" && !ui.get_ocupado()).await;
+    let abiertas = i.ronda.borrow().as_ref().map(|r| r.paneles().len());
+    let puestos = i.reparto.borrow().clone();
+    a.anotar(
+        ui.get_seccion() == "inicio"
+            && abiertas == Some(0)
+            && puestos == esperado(&sin_grok())
+            && !ui.get_primer_arranque(),
+        "al reabrir sin una ronda en curso, la pantalla de inicio sin abrir páginas",
+        &format!(
+            "sección «{}»; páginas {abiertas:?}; {puestos:?}",
+            ui.get_seccion()
+        ),
+    );
+    let empezo = empezar_y_confirmar(i).await;
+    a.anotar(empezo, "y desde ahí se empieza", &ui.get_seccion());
+    // RON-023: las páginas sin dónde escribir se avisan todas juntas, antes de pegar.
+    let aviso = || ui.get_resultado().contains("dónde escribir");
+    hasta(60, aviso).await;
+    a.anotar(
+        aviso(),
+        "al empezar se dice en qué páginas falta la sesión",
+        &ui.get_resultado(),
+    );
     // PART-059 (AC5): la fase 2 arrastró Gemini debajo de ChatGPT; el orden vale al reabrir.
     let mut en_su_orden = sin_grok();
     en_su_orden.swap(0, 1);
     comprobar_ronda(
         a,
         i,
-        "el consejo y el orden siguen al reabrir",
+        "los puestos y el orden siguen al reabrir",
         &en_su_orden,
     );
     let investigadores: Vec<String> = i
@@ -759,8 +879,9 @@ async fn fase3(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         &format!("oscuro: {oscuro}"),
     );
 
-    // D26: el contenido llena la ventana en las dos clases anchas, sin banda vacía abajo ni a la derecha.
-    for (w, h) in [(1280.0, 800.0), (1000.0, 700.0)] {
+    // D26: el contenido llena la ventana en las tres clases, sin banda vacía abajo ni a la derecha. En la
+    // compacta, además, no se sale: la sección más ancha, aun oculta, estiraba a todas.
+    for (w, h) in [(1280.0, 800.0), (1000.0, 700.0), (500.0, 800.0)] {
         ui.window().set_size(slint::LogicalSize::new(w, h));
         esperar(300).await;
         let (aw, ah) = (ui.get_ancho_contenido(), ui.get_alto_contenido());

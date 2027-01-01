@@ -14,10 +14,10 @@ Propósito: abrir la app en la carpeta de datos correcta, guiar el primer arranq
 - Plataforma: ambas
 
 ### ARR-002 · Primer arranque guiado
-- Qué hace: si no existe `seleccion-proveedores.json`, la app abre Ajustes en modo bienvenida, sin riel ni cajón, hasta terminar la guía; con el archivo, arma la Ronda con ese consejo y la sección pedida por `-seccion` o «ronda».
-- Condición y resultado observable: en una carpeta vacía se ve «Te damos la bienvenida» y «Paso 1 de 2: tu consejo».
+- Qué hace: si no existe `seleccion-proveedores.json`, la app abre Ajustes en modo bienvenida, sin riel ni cajón, hasta que la persona va a la pantalla de inicio (AJU-004); con el archivo, entra a la ronda en curso o, si no hay, a la pantalla de inicio (RON-023), o a la sección pedida por `-seccion`.
+- Condición y resultado observable: en una carpeta vacía se ve «Te damos la bienvenida» y las cuentas.
 - Fuente: unity/Assets/Interfaz/Aplicacion.cs:128-136 ; unity/Assets/Interfaz/Aplicacion.cs:153-156 ; unity/Assets/Interfaz/Configuracion.cs:58 ; unity/Assets/Interfaz/Configuracion.cs:113-118
-- Prueba: manual — 1. Abrir la app con `-datos` apuntando a una carpeta vacía. 2. Comprobar la bienvenida y que no hay riel. 3. Terminar los dos pasos y comprobar que aparece la Ronda.
+- Prueba: manual — 1. Abrir la app con `-datos` apuntando a una carpeta vacía. 2. Comprobar la bienvenida y que no hay riel. 3. Tocar «Ir a la pantalla de inicio» y comprobar que aparece.
 - Plataforma: ambas
 
 ### ARR-003 · Retomar la ronda activa

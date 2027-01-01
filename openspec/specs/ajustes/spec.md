@@ -1,44 +1,44 @@
 # Ajustes y preferencias
 
-Propósito: elegir el consejo y sus roles, entrar a las cuentas, ajustar tema y tamaño, y ver dónde viven los datos, guardando todo fuera del registro.
+Propósito: entrar a las cuentas, ajustar tema y tamaño, y ver dónde viven los datos, guardando todo fuera del registro. Quién hace qué se elige en la pantalla de inicio (RON-023).
 
 > Extraído de la app anterior, hecha en Unity, el 2026-11-07. Las rutas de «Fuente» que no están en este repo son de esa app: valen como historia. Donde un requisito y el código con sus pruebas no coinciden, manda el código, y la diferencia se informa.
 
 ## Requisitos
 
-### AJU-001 · Proveedores y roles en Ajustes
-- Qué hace: muestra una casilla por proveedor conocido con su nombre y cuatro listas desplegables con los diez nombres: «Integrador: lee la tabla de hallazgos y escribe el informe», «Verificador 1: revisa las fuentes con búsqueda web», «Verificador 2: revisa las mismas fuentes por separado, para comparar», «Redactor: escribe la respuesta final; puede ser el integrador»; los valores iniciales salen del archivo de selección o de los defectos.
-- Condición y resultado observable: sin archivo, los diez proveedores aparecen marcados y los roles en deepseek, glm, qwen y deepseek.
-- Fuente: unity/Assets/Interfaz/Configuracion.cs:60-83 ; unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:17-26
-- Prueba: vector — motor/Tests/RondaPruebas.cs:100 (LaSeleccionYLosRolesSeLeenComoEnTypeScript)
+### AJU-001 · Los puestos ya no están en Ajustes (PART-085)
+- Qué hace: Ajustes no tiene listas de investigadores ni de roles: se eligen en la pantalla de inicio (RON-023 a RON-025). Los valores iniciales salen de `seleccion-proveedores.json` o de los defectos.
+- Condición y resultado observable: sin archivo, los puestos son los de «Recomendada»: kimi integra, qwen, deepseek y perplexity verifican, y glm redacta.
+- Fuente: crates/nucleo/src/inicio.rs (Reparto::recomendado) ; crates/app/src/ventana.rs
+- Prueba: `ajustes_sin_archivo_estan_los_diez_y_los_roles_por_defecto` (crates/nucleo) ; pruebainterfaz «la pantalla de inicio abre con la distribución «Recomendada»»
 - Plataforma: ambas
 
 ### AJU-002 · Guardar la selección
-- Qué hace: valida con las reglas de roles; si pasan, escribe `seleccion-proveedores.json` en UTF-8 sin BOM con `guardadoEn` en UTC; si no se puede escribir, «No se pudo guardar en la carpeta de datos: {error}».
-- Condición y resultado observable: en el primer arranque, «Guardado.» y pasa a «Paso 2 de 2: tus cuentas»; después, «Guardado. Se aplica desde la próxima ronda.».
-- Fuente: unity/Assets/Interfaz/Configuracion.cs:133-161
-- Prueba: vector — motor/Tests/RondaPruebas.cs:147 (LaSeleccionSeEscribeConElFormatoDeTypeScript)
+- Qué hace: cada movimiento en la pantalla de inicio que deja todos los puestos llenos se valida con las reglas de roles y se escribe en `seleccion-proveedores.json`, en UTF-8 sin BOM y con `guardadoEn` en UTC. Con un puesto vacío no se escribe nada. Si no se puede escribir, «No se pudo guardar en la carpeta de datos: {error}».
+- Condición y resultado observable: mover a un proveedor y reabrir la app muestra los mismos puestos.
+- Fuente: crates/nucleo/src/ajustes.rs (guardar_seleccion) ; crates/app/src/interfaz.rs (poner_reparto)
+- Prueba: automática — nucleo (ajustes) y pruebainterfaz («arrastrar a un proveedor sobre otro los intercambia y queda guardado», «al reabrir siguen los puestos elegidos, y un cambio se guarda»)
 - Plataforma: ambas
 
-### AJU-003 · Los cambios se aplican desde la próxima ronda (PART-081)
-- Qué hace: fuera del primer arranque, el consejo y los roles guardados se aplican desde la próxima ronda, sin reabrir la app (RON-021); la pantalla lo avisa con «Los cambios se aplican desde la próxima ronda. Una ronda abierta sigue con su consejo.». La apariencia se sigue aplicando al reabrir.
-- Condición y resultado observable: cambiar el integrador y guardar no cambia la lista de roles de una ronda abierta; al abandonarla, sí.
-- Fuente: unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:27 ; unity/Assets/Interfaz/Configuracion.cs:120-121
-- Prueba: automática — pruebainterfaz («con una ronda abierta, el consejo guardado no la cambia») y pruebaronda («el consejo guardado se aplica al abandonar la ronda, sin reabrir la app»)
+### AJU-003 · Los cambios valen desde la próxima ronda (PART-081, PART-086)
+- Qué hace: los puestos elegidos valen para la ronda que se empieza después; una ronda en curso sigue con los suyos (RON-021). La apariencia se sigue aplicando al reabrir.
+- Condición y resultado observable: elegir otros puestos no cambia la lista de una ronda abierta; al abandonarla y empezar otra, sí.
+- Fuente: ADR-0016 ; ADR-0017
+- Prueba: automática — pruebainterfaz («con una ronda abierta, los puestos nuevos no la cambian», «la ronda siguiente lleva los puestos nuevos») y pruebaronda («los puestos nuevos se aplican al confirmar, sin reabrir la app»)
 - Plataforma: ambas
 
-### AJU-004 · Guía de dos pasos
-- Qué hace: en el primer arranque muestra el texto «Antes de la primera ronda, elige tu consejo y entra a tu cuenta en cada proveedor. Después puedes cambiarlo en Ajustes.», el paso 1 (consejo), y tras guardar el paso 2 (cuentas) con «Ir a la ronda»; al terminar, el título pasa a «Ajustes» y se arma la Ronda.
-- Condición y resultado observable: tocar «Ir a la ronda» muestra la Ronda y el riel.
-- Fuente: unity/Assets/Interfaz/Configuracion.cs:111-130 ; unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:13 ; unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:37 ; unity/Assets/Interfaz/Aplicacion.cs:130-136
-- Prueba: manual — 1. Abrir la app con una carpeta vacía. 2. Guardar el consejo. 3. Tocar «Ir a la ronda» y comprobar la Ronda.
+### AJU-004 · El primer arranque pide las cuentas
+- Qué hace: en el primer arranque muestra «Te damos la bienvenida», el texto «Antes de la primera ronda, entra a tu cuenta en cada proveedor. Después eliges quién hace qué en la pantalla de inicio, y puedes volver a tus cuentas en Ajustes.», las cuentas y el botón «Ir a la pantalla de inicio». Al pulsarlo, guarda la distribución recomendada, el título pasa a «Ajustes» y aparece la pantalla de inicio.
+- Condición y resultado observable: tocar «Ir a la pantalla de inicio» muestra esa pantalla y el riel, sin abrir ninguna página.
+- Fuente: crates/nucleo/src/ajustes.rs (BIENVENIDA, IR_AL_INICIO) ; crates/app/src/interfaz.rs (empezar)
+- Prueba: automática — pruebainterfaz, fase 1 («fin de la bienvenida»)
 - Plataforma: ambas
 
 ### AJU-005 · Tus cuentas
-- Qué hace: lista una fila por proveedor marcado con estado y botón «Entrar»; el texto explica «Entra a tu cuenta en la página de cada proveedor. ResearchCouncil no ve tu contraseña: sabe que la sesión está abierta porque la página muestra dónde escribir.».
-- Condición y resultado observable: tras guardar, la lista de cuentas tiene solo los proveedores marcados.
+- Qué hace: lista una fila por cada proveedor, tenga puesto o no, con estado y botón «Entrar» (para el lector, «Entrar, {proveedor}»); el texto explica «Entra a tu cuenta en la página de cada proveedor. ResearchCouncil no ve tu contraseña: sabe que la sesión está abierta porque la página muestra dónde escribir.».
+- Condición y resultado observable: la lista de cuentas no cambia al mover a un proveedor.
 - Fuente: unity/Assets/Interfaz/Configuracion.cs:163-189 ; unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:33-36
-- Prueba: manual — 1. Desmarcar Kimi y Guardar. 2. Comprobar que Kimi no aparece en «Tus cuentas».
+- Prueba: pruebainterfaz, fase 1 («la bienvenida pide entrar a la cuenta de cada proveedor»)
 - Plataforma: ambas
 
 ### AJU-006 · Apariencia: tema y tamaño
@@ -86,11 +86,11 @@ Propósito: elegir el consejo y sus roles, entrar a las cuentas, ajustar tema y 
 
 ## Invariantes
 
-### AJU-011 · Verificador 3 en Ajustes
-- Qué hace: Ajustes muestra cinco roles; el cuarto es «Verificador 3: revisa las mismas fuentes por separado; es opcional», con «Ninguno» primero y luego los operadores, Perplexity elegido por defecto. El cambio se aplica desde la próxima ronda (AJU-003), como AJU-003 (PART-056).
-- Condición y resultado observable: elegir «Ninguno» y guardar escribe `"verificador3": ""`.
-- Fuente: crates/nucleo/src/ajustes.rs (ETIQUETAS_DE_ROL) ; crates/app/src/ventana.rs ; crates/app/src/interfaz.rs (guardar)
-- Prueba: pruebainterfaz «el verificador 3: «Ninguno», los operadores y Perplexity por defecto» ; pruebaronda «con «Ninguno», la ronda nueva tiene dos verificadores»
+### AJU-011 · Verificador 3 opcional
+- Qué hace: en la pantalla de inicio verifican dos o tres. Quitar al tercero escribe `"verificador3": ""` (PART-056, PART-085).
+- Condición y resultado observable: con dos verificadores se puede empezar; con uno, no.
+- Fuente: crates/nucleo/src/inicio.rs (Reparto::roles, falta)
+- Prueba: pruebaronda «con «Ninguno», la ronda nueva tiene dos verificadores» ; pruebainterfaz «con un puesto vacío no se empieza ni se guarda, y dice cuál falta»
 - Plataforma: ambas
 
 ### INV-AJU-001 · La selección nunca va al registro

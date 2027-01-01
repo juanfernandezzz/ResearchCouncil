@@ -347,3 +347,90 @@ PART-093 contra la versión anterior: pegar la revisión de pares en los siete p
 | | Memoria, pico | 1.322 MB (1.318 a 1.326) | 1.326 MB (1.313 a 1.333) |
 
 Una primera medición se descartó: incluía los 60 s que se espera a la página que la prueba ensucia a propósito. Los 2 s son una espera simulada, sin red ni CPU: con páginas reales, que compiten por las dos, la ganancia puede ser menor. Eso queda para el PC de Juan.
+
+## PART-084, 085 y 086 · la pantalla de inicio (lote 8)
+
+Rojo, quitando cada pieza del código nuevo (`cargo test -p nucleo --lib`, sin privilegios de administrador):
+
+```
+sin mirar los dos lados de un intercambio    los_limites_de_cada_pagina_impiden_y_no_se_mueve_nadie ... FAILED
+                                             mover_a_ofrece_cada_destino_con_su_motivo ... FAILED
+un archivo ilegible leído como vacío         las_distribuciones_se_guardan_se_reemplazan_y_se_borran ... FAILED
+soltar también una ronda sin terminar        empezar_otra_solo_suelta_una_ronda_terminada ... FAILED
+```
+
+Verde:
+
+```
+nucleo        test result: ok. 312 passed; 0 failed; 4 ignored
+app           cargo check y clippy para x86_64-pc-windows-msvc, sin avisos
+```
+
+La ventana se dibujó y se manejó en Linux, sin Windows ni páginas, con el mismo `ventana.rs` y el dibujante por software de Slint 1.18.1 (letra Inter, estilo fluent):
+
+```
+teclado    F4, Tab, Tab, Enter: abre «Mover a…» de ChatGPT; Tab, Enter: «ChatGPT integra. Kimi investiga.»; Enter: vuelve a abrir el menú de ChatGPT
+arrastre   soltar chatgpt en integra sobre «kimi»: «ChatGPT integra. Kimi investiga.»
+```
+
+Ahí aparecieron dos defectos. El primero ya estaba en `4334b11`:
+
+```
+ancho del contenido en una ventana de 420 px     antes 578, con los botones fuera de la vista; ahora 420
+Enter en un diálogo abierto por otro             antes no hacía nada, sin foco; ahora cancela
+```
+
+La revisión independiente encontró otros seis. El que se pudo reproducir en Linux:
+
+```
+soltar ChatGPT sobre el pie de una ventana de 1280x600    antes «ChatGPT verifica. Perplexity investiga.», con Perplexity tapado; ahora no se mueve nadie
+```
+
+Los otros cinco salen de leer el código: volver a los puestos mientras se pega la pregunta, navegaciones heredadas de la ronda anterior, «Ronda» al arrancar sin armar la pantalla, el aviso de sesión de a una página, y la confirmación sin decir quién va sin skills en los demás puestos (este, con su prueba del núcleo). Los cuatro primeros están corregidos sin haberlos visto fallar.
+
+Falta, porque solo corre en Windows: `pruebainterfaz` y `pruebaronda` adaptadas a esta pantalla están compiladas y sin ejecutar. Hasta verlas en verde en el CI, las tres casillas siguen sin marcar. Tampoco se probó con las páginas reales.
+
+## PART-087 · las reglas visuales y el rediseño
+
+Rojo, con la ventana anterior (`ae5464a`) y la prueba nueva:
+
+```
+los_colores_y_los_tamanos_de_letra_salen_de_las_reglas ... FAILED     11 colores sueltos
+```
+
+Verde, con la ventana nueva: `test result: ok. 2 passed; 0 failed`.
+
+Contraste calculado, el menor de cada caso entre el fondo, una caja, el puntero encima y el arrastre:
+
+```
+                     claro    oscuro    mínimo
+texto secundario      5,23      5,53       4,5
+con skills            5,28      5,34       4,5
+sin skills            5,42      5,98       4,5
+borde de lo elegido   5,45      8,50       3
+foco del teclado      3,65      3,53       3
+asa                   3,29      4,85       3
+```
+
+Dibujada en Linux, en claro y en oscuro, a 1920, 1280, 700 y 400 px: el arrastre, el teclado, el menú, la confirmación y soltar fuera dan lo mismo que antes. Falta: la letra de Windows y las pruebas de la app en el CI.
+
+Revisión independiente, dos fallas corregidas, con el árbol del lector en siete pantallas:
+
+```
+textos sueltos que la fila ya dice    antes 0    rediseño 28    corregido 0
+«Distribución» con texto al 200 %     la punta tapaba el nombre; ahora dice «Distribución…»
+```
+
+CI de `4873cbd` (corrida 53097789650): una falla, en `pruebaronda`, «el logo de la Ayuda mide 320 × 64»: `None`. El texto de la Ayuda, ahora de 760 px de ancho, ocupa más renglones y el logo baja de la ventana, donde el lector no lo ve sin desplazarse:
+
+```
+                 ventana de 800    ventana de 4000
+antes   y=795    no se ve          320 × 64
+ahora   y=958    no se ve          320 × 64
+```
+
+El logo no cambió. La prueba alarga la ventana antes de buscarlo, como ya hace `pruebainterfaz` con la Ayuda, y sigue pidiendo lo mismo.
+
+CI de `73e6f02` (corridas 53107882332 y 53107882333): los cinco checks en verde. Con eso quedan marcadas PART-084, 085, 086 y 087.
+
+Puesta al día con main (`0056a20`, PR 6, 7, 9 y 8). El aviso del registro dañado (REG-019) sale en la pantalla de inicio si no hay una ronda en curso, y en la Ronda si la hay. nucleo en la nube: 331 pasan, 0 fallan, 4 ignoradas.

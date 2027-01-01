@@ -7,26 +7,12 @@ use chatcog::json::{self, Value};
 use std::io::{self, Write};
 use std::path::Path;
 
-// AJU-001: las cuatro listas de roles, en orden.
-pub const ETIQUETAS_DE_ROL: [&str; 5] = [
-    "Integrador: lee la tabla de hallazgos y escribe el informe",
-    "Verificador 1: revisa las fuentes con búsqueda web",
-    "Verificador 2: revisa las mismas fuentes por separado, para comparar",
-    "Verificador 3: revisa las mismas fuentes por separado; es opcional",
-    "Redactor: escribe la respuesta final; puede ser el integrador",
-];
-
 // AJU-002 y AJU-003.
-pub const GUARDADO_PRIMER_ARRANQUE: &str = "Guardado.";
 pub const GUARDADO: &str = "Guardado. Se aplica la próxima vez que abras ResearchCouncil.";
-/// RON-021: el consejo vale desde la próxima ronda, sin reabrir la app; GUARDADO queda para la apariencia.
-pub const CONSEJO_GUARDADO: &str = "Guardado. Se aplica desde la próxima ronda.";
-pub const AVISO_CONSEJO: &str =
-    "Los cambios se aplican desde la próxima ronda. Una ronda abierta sigue con su consejo.";
 
 // AJU-004.
-pub const BIENVENIDA: &str = "Antes de la primera ronda, elige tu consejo y entra a tu cuenta en cada proveedor. Después puedes cambiarlo en Ajustes.";
-pub const IR_A_LA_RONDA: &str = "Ir a la ronda";
+pub const BIENVENIDA: &str = "Antes de la primera ronda, entra a tu cuenta en cada proveedor. Después eliges quién hace qué en la pantalla de inicio, y puedes volver a tus cuentas en Ajustes.";
+pub const IR_AL_INICIO: &str = "Ir a la pantalla de inicio";
 pub const TITULO: &str = "Ajustes";
 
 // AJU-005.
@@ -66,24 +52,6 @@ pub fn no_se_pudo_comprobar(error: &str) -> String {
     format!("No se pudo comprobar: {error}")
 }
 
-/// AJU-004: el rótulo del paso de la guía; 0 es Ajustes, con todo a la vista.
-pub fn paso_guia(paso: u8) -> &'static str {
-    match paso {
-        1 => "Paso 1 de 2: tu consejo",
-        2 => "Paso 2 de 2: tus cuentas",
-        _ => "",
-    }
-}
-
-/// AJU-002 y AJU-004: tras guardar, el mensaje y el paso que sigue (2 en el primer arranque).
-pub fn tras_guardar(primer_arranque: bool) -> (&'static str, u8) {
-    if primer_arranque {
-        (GUARDADO_PRIMER_ARRANQUE, 2)
-    } else {
-        (CONSEJO_GUARDADO, 0)
-    }
-}
-
 /// AJU-002 e INV-AJU-002: valida y escribe `seleccion-proveedores.json` (UTF-8 sin BOM). Con un
 /// error de validación no se escribe nada.
 pub fn guardar_seleccion(
@@ -93,29 +61,7 @@ pub fn guardar_seleccion(
     roles: &RolesElegidos,
     guardado_en: &str,
 ) -> Result<(), String> {
-    guardar_seleccion_con(
-        carpeta_datos,
-        conocidos,
-        marcados,
-        roles,
-        guardado_en,
-        &[],
-        &[],
-    )
-}
-
-/// Como `guardar_seleccion`, con la clase de cada proveedor (PART-055 AC5).
-pub fn guardar_seleccion_con(
-    carpeta_datos: &Path,
-    conocidos: &[&str],
-    marcados: &[&str],
-    roles: &RolesElegidos,
-    guardado_en: &str,
-    investigan: &[&str],
-    operan: &[&str],
-) -> Result<(), String> {
-    let contenido =
-        ronda::guardar_con(conocidos, marcados, roles, guardado_en, investigan, operan)?;
+    let contenido = ronda::guardar(conocidos, marcados, roles, guardado_en)?;
     reemplazar(&carpeta_datos.join(ronda::ARCHIVO_SELECCION), |f| {
         f.write_all(contenido.as_bytes())
     })
@@ -124,7 +70,7 @@ pub fn guardar_seleccion_con(
 
 /// Crea la carpeta si falta, escribe a un temporal de esa carpeta y recién al terminar lo renombra
 /// sobre el archivo: un corte a mitad de la escritura deja el archivo anterior entero (D21).
-fn reemplazar(
+pub(crate) fn reemplazar(
     ruta: &Path,
     escribir: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -221,7 +167,7 @@ pub fn leer_apariencia(contenido: Option<&str>) -> Apariencia {
 }
 
 /// El archivo si existe; un error que no sea «no existe» se devuelve, para no reescribirlo perdiendo lo que tenía.
-fn leer_si_existe(ruta: &Path) -> io::Result<Option<String>> {
+pub(crate) fn leer_si_existe(ruta: &Path) -> io::Result<Option<String>> {
     match std::fs::read_to_string(ruta) {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -362,7 +308,7 @@ mod pruebas {
 
     const AHORA: &str = "2026-10-06T12:00:00.000Z";
 
-    // AJU-001: sin archivo, los diez marcados y los roles por defecto; las cuatro listas de roles.
+    // AJU-001: sin archivo, los diez marcados y los roles por defecto.
     #[test]
     fn ajustes_sin_archivo_estan_los_diez_y_los_roles_por_defecto() {
         assert_eq!(CONOCIDOS.len(), 10);
@@ -372,10 +318,6 @@ mod pruebas {
             ronda::leer_roles(None, &CONOCIDOS),
             RolesElegidos::new("kimi", "qwen", "deepseek", "glm").con_verificador3("perplexity")
         );
-        assert_eq!(ETIQUETAS_DE_ROL.len(), 5);
-        assert!(ETIQUETAS_DE_ROL[0].starts_with("Integrador: "));
-        assert!(ETIQUETAS_DE_ROL[3].ends_with("es opcional"));
-        assert!(ETIQUETAS_DE_ROL[4].ends_with("puede ser el integrador"));
     }
 
     // AJU-002, AJU-003 y AJU-005: se escribe sin BOM con el formato de siempre; lo guardado es lo
@@ -407,11 +349,6 @@ mod pruebas {
         );
         assert!(!leidos.iter().any(|c| c == "kimi"));
         assert_eq!(ronda::leer_roles(Some(&contenido), &CONOCIDOS), roles);
-        assert_eq!(tras_guardar(true), ("Guardado.", 2));
-        assert_eq!(
-            tras_guardar(false),
-            ("Guardado. Se aplica desde la próxima ronda.", 0)
-        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -447,14 +384,11 @@ mod pruebas {
         let _ = fs::remove_dir_all(&d);
     }
 
-    // AJU-004: los textos de la guía de dos pasos.
+    // AJU-004: el primer arranque pide solo las cuentas.
     #[test]
-    fn ajustes_la_guia_tiene_dos_pasos() {
-        assert_eq!(paso_guia(1), "Paso 1 de 2: tu consejo");
-        assert_eq!(paso_guia(2), "Paso 2 de 2: tus cuentas");
-        assert_eq!(paso_guia(0), "");
-        assert!(BIENVENIDA.starts_with("Antes de la primera ronda, elige tu consejo"));
-        assert_eq!((IR_A_LA_RONDA, TITULO), ("Ir a la ronda", "Ajustes"));
+    fn ajustes_el_primer_arranque_pide_las_cuentas() {
+        assert!(BIENVENIDA.starts_with("Antes de la primera ronda, entra a tu cuenta"));
+        assert_eq!(IR_AL_INICIO, "Ir a la pantalla de inicio");
         assert!(TEXTO_CUENTAS.contains("ResearchCouncil no ve tu contraseña"));
     }
 

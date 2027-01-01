@@ -16,6 +16,7 @@ use chatcog::{
 use nucleo::actualizacion as act;
 use nucleo::ajustes::{self, Apariencia};
 use nucleo::datos;
+use nucleo::inicio::{self, Grupo, Movimiento, Reparto};
 use nucleo::puerta::{self, Paso, RevisionPares, Situacion, con_miles};
 use nucleo::respaldo;
 use nucleo::ronda::{self, RolesElegidos};
@@ -27,7 +28,9 @@ use crate::actualizador;
 use crate::del_motor::{self, EnTexto};
 use crate::diagnostico::J;
 use crate::hilo::HiloNucleo;
-use crate::ventana::{Anterior, CasillaDialogo, Cuenta, Fila, Plaza, Renglon, Ventana};
+use crate::ventana::{
+    Anterior, CasillaDialogo, Cuenta, Fila, GrupoInicio, Puesto, Renglon, Ventana,
+};
 
 /// IFZ-016: los crates enlazados y su licencia, de `cargo tree -p app -e normal`.
 const LICENCIAS: &str = include_str!("licencias.txt");
@@ -91,10 +94,12 @@ pub struct Ronda {
     pub(crate) web: Gateway,
     pub visible: RefCell<Option<String>>,
     /// Las navegaciones de cada panel en la última captura: la continuidad de hilo (PantallaRonda.Contexto).
-    navegaciones: RefCell<HashMap<String, u64>>,
+    pub navegaciones: RefCell<HashMap<String, u64>>,
     /// «No volver a avisar en esta sesión» del aviso de capacidades.
     aviso_omitido: Cell<bool>,
-    ocupado: Cell<bool>,
+    pub ocupado: Cell<bool>,
+    /// RON-023: si ya se pidió abrir sus páginas; en la pantalla de inicio no hay ninguna.
+    paginas_pedidas: Cell<bool>,
     /// D27, A2: las caídas del renderer de cada panel que la persona ya vio; las nuevas se avisan en la cabecera.
     caidas_vistas: RefCell<HashMap<String, u64>>,
     /// IFZ-004 (D42): los roles en el recorrido; fuera de él no ocupan la lista.
@@ -135,6 +140,8 @@ struct Vista {
     estados: HashMap<String, &'static str>,
     accion_visible: Option<&'static str>,
     sin_ronda: bool,
+    /// REG-018: la ronda ya tiene su línea de cierre.
+    cerrada: bool,
     sin_informe: bool,
     sin_verificacion: bool,
     /// RON-020: por qué ahora no se puede seguir sin un investigador.
@@ -191,7 +198,7 @@ impl Ronda {
     }
 
     /// Los paneles abiertos, los investigadores primero.
-    fn paneles(&self) -> Vec<(String, Rc<Panel>)> {
+    pub fn paneles(&self) -> Vec<(String, Rc<Panel>)> {
         abiertos(&self.web, &self.ids())
     }
 
@@ -280,11 +287,10 @@ pub struct Interfaz {
     al_aceptar: RefCell<Option<Accion>>,
     yo: RefCell<Weak<Interfaz>>,
     primer_arranque: Cell<bool>,
-    /// PART-044 (C1): los siete Elegir de investigadores; 0 es «Ninguno» y n es `ids_inv[n - 1]`.
-    pub plazas: Rc<VecModel<Plaza>>,
-    pub ids_inv: Vec<String>,
-    /// PART-055 (AC5): los que pueden tener un rol (los de clase operador o sin clase), en el orden del pool.
-    pub ids_op: Vec<String>,
+    /// RON-023: quién hace qué en la ronda siguiente. El de una ronda abierta lo dice la Puerta.
+    pub reparto: RefCell<Reparto>,
+    /// RON-023: «Ronda» lleva a la ronda; si no, a la pantalla de inicio.
+    empezada: Cell<bool>,
     pub cuentas: Rc<VecModel<Cuenta>>,
     pub filas: Rc<VecModel<Fila>>,
     /// Las páginas de «Entrar», aparte de las de la ronda y con el mismo navegador.
@@ -501,17 +507,6 @@ fn hay_portapapeles() -> bool {
     unsafe { IsClipboardFormatAvailable(13).is_ok() }
 }
 
-fn plazas_de(ids_inv: &[String], ids: &[&str]) -> Vec<Plaza> {
-    (0..ronda::MAX_INVESTIGADORES)
-        .map(|n| Plaza {
-            indice: ids
-                .get(n)
-                .and_then(|id| ids_inv.iter().position(|x| x == id))
-                .map_or(0, |p| p as i32 + 1),
-        })
-        .collect()
-}
-
 /// El menú nativo, con los textos de Windows; 0 si se cierra sin elegir. junto: el punto en píxeles de la
 /// ventana donde abrirlo (A2, con el teclado); sin él, junto al puntero.
 fn mostrar_menu_de_edicion(activos: [bool; 6], junto: Option<(i32, i32)>) -> i32 {
@@ -681,25 +676,9 @@ impl Interfaz {
         let contenido = leer(&o.datos.join(ronda::ARCHIVO_SELECCION));
         let primer_arranque = !o.datos.join(ronda::ARCHIVO_SELECCION).exists();
         let c = refs(&conocidos);
-        // PART-055 (AC5): cada lista ofrece los de su clase; al leer, uno fuera de su clase es un id desconocido.
-        let (investigan, operan) = (
-            datos::ids_de_clase(&specs, "investigador"),
-            datos::ids_de_clase(&specs, "operador"),
-        );
-        let ids_inv: Vec<String> = datos::ids_en_orden_del_archivo(&specs)
-            .into_iter()
-            .filter(|id| !operan.contains(id))
-            .collect();
-        let ids_op: Vec<String> = conocidos
-            .iter()
-            .filter(|id| !investigan.contains(id))
-            .cloned()
-            .collect();
-        let roles = ronda::leer_roles(contenido.as_deref(), &refs(&ids_op));
-        let investigadores =
-            ronda::leer_investigadores(contenido.as_deref(), &refs(&ids_inv), &c, &roles);
-        let activos = ronda::consejo(&c, &refs(&investigadores), &roles);
-        let plazas = Rc::new(VecModel::from(plazas_de(&ids_inv, &refs(&investigadores))));
+        let roles = ronda::leer_roles(contenido.as_deref(), &c);
+        let investigadores = ronda::leer_investigadores(contenido.as_deref(), &c, &c, &roles);
+        let reparto = Reparto::de(&investigadores, &roles);
         let web_cuentas = Gateway::new(&specs);
         let i = Interfaz {
             ui,
@@ -713,9 +692,8 @@ impl Interfaz {
             al_aceptar: RefCell::default(),
             yo: RefCell::default(),
             primer_arranque: Cell::new(primer_arranque),
-            plazas,
-            ids_inv,
-            ids_op,
+            reparto: RefCell::new(reparto),
+            empezada: Cell::new(false),
             cuentas: Rc::new(VecModel::default()),
             filas: Rc::new(VecModel::default()),
             web_cuentas,
@@ -748,53 +726,13 @@ impl Interfaz {
             ajustes::TITULO
         }));
         ui.set_bienvenida(texto(ajustes::BIENVENIDA));
-        i.mostrar_paso(if primer_arranque { 1 } else { 0 });
-        ui.set_plazas(modelo(&i.plazas));
-        ui.set_nombres_investigador(ModelRc::new(VecModel::from(
-            std::iter::once(texto("Ninguno"))
-                .chain(i.ids_inv.iter().map(|id| texto(&provider_name(id))))
-                .collect::<Vec<SharedString>>(),
-        )));
-        let nombres: Vec<SharedString> = i
-            .ids_op
-            .iter()
-            .map(|id| texto(&provider_name(id)))
-            .collect();
-        ui.set_nombres(ModelRc::new(VecModel::from(nombres)));
-        ui.set_nombres_rol(ModelRc::new(VecModel::from(
-            i.ids_de_rol()
-                .iter()
-                .map(|id| texto(&provider_name(id)))
-                .collect::<Vec<SharedString>>(),
-        )));
-        let indice = |id: &str| {
-            i.ids_de_rol()
-                .iter()
-                .position(|c| c == id)
-                .map_or(-1, |p| p as i32)
-        };
-        ui.set_idx_integrador(indice(&roles.integrador));
-        ui.set_idx_verificador1(indice(&roles.verificador1));
-        ui.set_idx_verificador2(indice(&roles.verificador2));
-        ui.set_nombres_verificador3(ModelRc::new(VecModel::from(
-            std::iter::once(texto("Ninguno"))
-                .chain(i.ids_op.iter().map(|id| texto(&provider_name(id))))
-                .collect::<Vec<SharedString>>(),
-        )));
-        ui.set_idx_verificador3(if roles.verificador3.is_empty() {
-            0
-        } else {
-            indice(&roles.verificador3) + 1
-        });
-        ui.set_idx_redactor(indice(&roles.redactor));
-        ui.set_etiquetas_rol(ModelRc::new(VecModel::from(
-            ajustes::ETIQUETAS_DE_ROL.map(texto).to_vec(),
-        )));
-        ui.set_aviso_consejo(texto(ajustes::AVISO_CONSEJO));
+        ui.set_flujo_nombre(texto(inicio::FLUJO));
+        ui.set_flujo_detalle(texto(inicio::FLUJO_DETALLE));
+        ui.set_simbologia(texto(inicio::SIMBOLOGIA));
         ui.set_texto_cuentas(texto(ajustes::TEXTO_CUENTAS));
         ui.set_texto_entrar(texto(ajustes::ENTRAR));
-        ui.set_texto_ir_a_la_ronda(texto(ajustes::IR_A_LA_RONDA));
-        i.armar_cuentas(&activos);
+        ui.set_texto_ir_al_inicio(texto(ajustes::IR_AL_INICIO));
+        i.armar_cuentas();
         ui.set_cuentas(modelo(&i.cuentas));
         ui.set_etiqueta_tema(texto(ajustes::ETIQUETA_TEMA));
         ui.set_etiqueta_tamano(texto(ajustes::ETIQUETA_TAMANO));
@@ -828,7 +766,7 @@ impl Interfaz {
         ui.set_licencias(texto(&texto_de_licencias()));
         ui.set_filas(modelo(&i.filas));
         ui.set_menu_items(modelo(&i.menu));
-        ui.set_seccion(texto(if primer_arranque { "ajustes" } else { "ronda" }));
+        ui.set_seccion(texto(if primer_arranque { "ajustes" } else { "" }));
 
         let i = Rc::new(i);
         *i.yo.borrow_mut() = Rc::downgrade(&i);
@@ -851,7 +789,17 @@ impl Interfaz {
                 });
             }};
         }
-        al!(on_guardar, |x| x.guardar());
+        al!(
+            on_soltar_puesto,
+            |x, id: SharedString, grupo: SharedString, fila: SharedString| x
+                .soltar_puesto(&id, &grupo, &fila)
+        );
+        al!(on_guardar_distribucion, |x| x
+            .dialogo_guardar_distribucion());
+        al!(on_pedir_empezar, |x| x.dialogo_empezar());
+        al!(on_ver_ultima, |x| x.en_accion(|x, r| async move {
+            x.entrar_a_la_ronda(&r, false).await
+        }));
         al!(on_entrar, |x, id: SharedString| x.entrar(id.to_string()));
         al!(on_comprobar, |x| {
             if let Some(id) = x.cuenta_visible.borrow().clone() {
@@ -918,16 +866,11 @@ impl Interfaz {
 
     // ---------------------------------------------------------------- ajustes
 
-    /// 0: ajustes, todo a la vista. 1 y 2: los pasos del primer arranque.
-    fn mostrar_paso(&self, paso: u8) {
-        self.ui.set_paso_guia(i32::from(paso));
-        self.ui.set_texto_paso_guia(texto(ajustes::paso_guia(paso)));
-    }
-
-    /// Los de la ronda marcados y, al final, los que son solo panel (Muse): se puede entrar a su cuenta.
-    fn armar_cuentas(&self, ids: &[String]) {
+    /// Todos los proveedores: se entra a la cuenta antes de darle un puesto.
+    fn armar_cuentas(&self) {
         self.cuentas.set_vec(
-            ids.iter()
+            self.conocidos
+                .iter()
                 .chain(&self.solo_panel)
                 .map(|id| Cuenta {
                     id: texto(id),
@@ -936,81 +879,6 @@ impl Interfaz {
                 })
                 .collect::<Vec<_>>(),
         );
-    }
-
-    fn id_de(&self, indice: i32) -> String {
-        usize::try_from(indice)
-            .ok()
-            .and_then(|i| self.ids_op.get(i))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// Quién puede ser integrador o redactor: los mismos que verifican (PART-055 AC5).
-    fn ids_de_rol(&self) -> Vec<String> {
-        self.ids_op.clone()
-    }
-
-    fn id_de_rol(&self, indice: i32) -> String {
-        usize::try_from(indice)
-            .ok()
-            .and_then(|i| self.ids_de_rol().get(i).cloned())
-            .unwrap_or_default()
-    }
-
-    /// Los investigadores elegidos en Ajustes, en su orden.
-    pub fn investigadores_elegidos(&self) -> Vec<String> {
-        self.plazas
-            .iter()
-            .filter_map(|p| usize::try_from(p.indice - 1).ok())
-            .filter_map(|n| self.ids_inv.get(n).cloned())
-            .collect()
-    }
-
-    /// Para las pruebas internas: pone estos investigadores en los siete Elegir.
-    pub fn poner_investigadores(&self, ids: &[&str]) {
-        for (n, p) in plazas_de(&self.ids_inv, ids).into_iter().enumerate() {
-            self.plazas.set_row_data(n, p);
-        }
-    }
-
-    /// AJU-002: valida con las reglas de nucleo::ronda; si pasan, escribe el archivo de selección.
-    pub fn guardar(&self) {
-        let investigadores = self.investigadores_elegidos();
-        let ui = &self.ui;
-        let roles = RolesElegidos::new(
-            &self.id_de_rol(ui.get_idx_integrador()),
-            &self.id_de(ui.get_idx_verificador1()),
-            &self.id_de(ui.get_idx_verificador2()),
-            &self.id_de_rol(ui.get_idx_redactor()),
-        )
-        .con_verificador3(&self.id_de(ui.get_idx_verificador3() - 1));
-        let ahora = puerta::formatear_utc(SystemTime::now());
-        match ajustes::guardar_seleccion_con(
-            &self.datos,
-            &refs(&self.conocidos),
-            &refs(&investigadores),
-            &roles,
-            &ahora,
-            &refs(&datos::ids_de_clase(&self.specs, "investigador")),
-            &refs(&datos::ids_de_clase(&self.specs, "operador")),
-        ) {
-            Err(e) => {
-                ui.set_mensaje(texto(&e));
-                ui.set_mensaje_problema(true);
-            }
-            Ok(()) => {
-                let (mensaje, paso) = ajustes::tras_guardar(self.primer_arranque.get());
-                ui.set_mensaje(texto(mensaje));
-                ui.set_mensaje_problema(false);
-                self.armar_cuentas(&ronda::consejo(
-                    &refs(&self.conocidos),
-                    &refs(&investigadores),
-                    &roles,
-                ));
-                self.mostrar_paso(paso);
-            }
-        }
     }
 
     /// D25: la apariencia se guarda al elegir y se aplica la próxima vez que se abra la app.
@@ -1279,16 +1147,20 @@ impl Interfaz {
         self.ui.set_vista_cuenta(false);
     }
 
-    /// Desde acá la sección es Ajustes: los cambios siguientes valen desde la próxima ronda.
+    /// Fin del primer arranque: queda la distribución recomendada y se pasa a la pantalla de inicio.
     pub fn empezar(&self) {
         self.ocultar_cuentas();
+        if let Err(e) = self.guardar_reparto() {
+            self.ui.set_mensaje(texto(&e));
+            self.ui.set_mensaje_problema(true);
+            return;
+        }
         self.primer_arranque.set(false);
         self.ui.set_primer_arranque(false);
         self.ui.set_titulo_ajustes(texto(ajustes::TITULO));
         self.ui.set_mensaje(SharedString::new());
-        self.mostrar_paso(0);
+        self.ui.set_seccion(SharedString::new());
         self.armar_ronda();
-        self.ui.invoke_ir(texto("ronda"));
     }
 
     fn seccion_cambiada(&self, seccion: &str) {
@@ -1301,8 +1173,15 @@ impl Interfaz {
         if seccion == "historial" {
             self.armar_historial();
         }
-        if seccion == "ronda" {
-            self.aplicar_consejo();
+        // El riel, el cajón y las teclas van a «Ronda»: sin una empezada, es la pantalla de inicio.
+        // Se cambia aquí: Slint no vuelve a llamar a esta función desde sí misma.
+        let sin_empezar = seccion == "ronda" && !self.empezada.get();
+        let seccion = if sin_empezar { "inicio" } else { seccion };
+        if sin_empezar {
+            self.ui.set_seccion(texto(seccion));
+        }
+        if seccion == "inicio" {
+            self.mostrar_inicio();
         }
         self.ubicar_ronda();
         self.ubicar_cuenta();
@@ -1420,6 +1299,7 @@ impl Interfaz {
         match ui.get_seccion().as_str() {
             "ronda" if ui.get_ancha() => v.extend(["guia", "lista", "cabecera", "pagina"]),
             "ronda" => v.extend(["pagina", "abajo"]),
+            "inicio" => v.push("inicio"),
             "ajustes" if ui.get_vista_cuenta() => v.extend(["barra", "cuenta-pagina"]),
             "ajustes" => v.push("formulario"),
             _ => {}
@@ -1477,24 +1357,323 @@ impl Interfaz {
 
     // ---------------------------------------------------------------- ronda
 
-    /// Los investigadores y los puestos del archivo de selección, o los de defecto.
-    fn consejo_de_ajustes(&self) -> (Vec<String>, RolesElegidos) {
-        let contenido = leer(&self.datos.join(ronda::ARCHIVO_SELECCION));
-        let c = refs(&self.conocidos);
-        let roles = ronda::leer_roles(contenido.as_deref(), &refs(&self.ids_op));
-        // La pregunta va solo a los investigadores, nunca a los roles (historia 26); su orden es el de los P#.
-        let investigadores =
-            ronda::leer_investigadores(contenido.as_deref(), &refs(&self.ids_inv), &c, &roles);
-        (investigadores, roles)
+    // ---------------------------------------------------------------- pantalla de inicio (RON-023 a RON-026)
+
+    fn mensaje_inicio(&self, t: &str, problema: bool) {
+        self.ui.set_mensaje_inicio(texto(t));
+        self.ui.set_mensaje_inicio_problema(problema);
     }
 
-    /// El consejo de Ajustes y la ronda activa del registro. Las páginas se abren cuando la Puerta ya dijo de quiénes es
-    /// la ronda: la que quedó abierta sigue con su consejo (RON-021).
+    /// Dibuja el reparto: las cajas, la distribución que es y lo que falta para empezar.
+    pub fn mostrar_inicio(&self) {
+        let r = self.reparto.borrow();
+        let c = refs(&self.conocidos);
+        let caja = |g: Grupo| {
+            let gente = r.en(g, &c);
+            GrupoInicio {
+                clave: texto(g.clave()),
+                titulo: texto(&g.titulo(gente.len())),
+                hace: texto(g.hace()),
+                ayuda: texto(g.ayuda()),
+                gente: ModelRc::new(VecModel::from(
+                    gente
+                        .iter()
+                        .map(|id| {
+                            let skills = datos::skills(&self.specs, id);
+                            Puesto {
+                                id: texto(id),
+                                nombre: texto(&provider_name(id)),
+                                skills: texto(skills.map_or("", |s| if s { "si" } else { "no" })),
+                                marca: texto(inicio::texto_de_skills(skills)),
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+            }
+        };
+        let columna =
+            |grupos: &[Grupo]| ModelRc::new(VecModel::from_iter(grupos.iter().map(|g| caja(*g))));
+        let ui = &self.ui;
+        ui.set_grupos_izquierda(columna(&[Grupo::Investigan]));
+        ui.set_grupos_derecha(columna(&[
+            Grupo::Integra,
+            Grupo::Verifican,
+            Grupo::Redacta,
+            Grupo::Fuera,
+        ]));
+        ui.set_falta(texto(r.falta().unwrap_or("")));
+        let nombre = if r.igual_que(&Reparto::recomendado(&c)) {
+            inicio::RECOMENDADA.to_string()
+        } else {
+            // Si el archivo no se puede leer, lo dice el menú de «Distribución».
+            inicio::leer_distribuciones(&self.datos, &c)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|d| d.reparto.igual_que(&r))
+                .map_or(inicio::SIN_GUARDAR.to_string(), |d| d.nombre)
+        };
+        ui.set_distribucion(texto(&nombre));
+    }
+
+    /// AJU-002: lo elegido queda para la próxima vez. Con un puesto vacío no se escribe nada.
+    fn guardar_reparto(&self) -> Result<(), String> {
+        let r = self.reparto.borrow();
+        ajustes::guardar_seleccion(
+            &self.datos,
+            &refs(&self.conocidos),
+            &refs(&r.investigan),
+            &r.roles(),
+            &puerta::formatear_utc(SystemTime::now()),
+        )
+    }
+
+    /// Pone ese reparto, lo guarda si está completo y dice qué cambió.
+    pub fn poner_reparto(&self, nuevo: Reparto, dicho: &str) {
+        let completo = nuevo.falta().is_none();
+        *self.reparto.borrow_mut() = nuevo;
+        self.mostrar_inicio();
+        match completo.then(|| self.guardar_reparto()) {
+            Some(Err(e)) => self.mensaje_inicio(&e, true),
+            _ => self.mensaje_inicio(dicho, false),
+        }
+    }
+
+    /// RON-024: un movimiento con el ratón o con el menú.
+    pub fn mover_puesto(&self, id: &str, que: &Movimiento) {
+        let antes = self.reparto.borrow().clone();
+        match antes.mover(&self.specs, id, que) {
+            Ok(r) => {
+                let dicho = antes.dicho(&r, &refs(&self.conocidos));
+                self.poner_reparto(r, &dicho);
+            }
+            Err(e) => self.mensaje_inicio(&e, true),
+        }
+    }
+
+    fn soltar_puesto(&self, id: &str, grupo: &str, fila: &str) {
+        let Some(g) = inicio::GRUPOS.into_iter().find(|g| g.clave() == grupo) else {
+            return;
+        };
+        let que = self.reparto.borrow().al_soltar(id, g, fila);
+        if let Some(que) = que {
+            self.mover_puesto(id, &que);
+        }
+    }
+
+    fn renglones_del_puesto(&self, id: &str) -> Vec<RenglonMenu> {
+        let grupo = format!("Mover a {}", provider_name(id));
+        self.reparto
+            .borrow()
+            .destinos(&self.specs, id)
+            .into_iter()
+            .map(|(t, motivo, que)| {
+                let id = id.to_string();
+                let accion: AccionMenu = Rc::new(move |x: &Rc<Interfaz>| x.mover_puesto(&id, &que));
+                (grupo.clone(), t, motivo, accion)
+            })
+            .collect()
+    }
+
+    /// RON-025: elegir una distribución, o borrar una propia.
+    fn renglones_de_distribuciones(&self) -> Vec<RenglonMenu> {
+        let c = refs(&self.conocidos);
+        let (guardadas, falla) = match inicio::leer_distribuciones(&self.datos, &c) {
+            Ok(v) => (v, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
+        let usar = |nombre: &str, reparto: Reparto, faltan: &[String]| -> RenglonMenu {
+            let dicho = if faltan.is_empty() {
+                format!("Distribución «{nombre}» en uso.")
+            } else {
+                format!(
+                    "«{nombre}» nombra a proveedores que ya no están ({}): llena ese puesto.",
+                    faltan.join(", ")
+                )
+            };
+            (
+                "Usar".into(),
+                nombre.into(),
+                None,
+                Rc::new(move |x: &Rc<Interfaz>| x.poner_reparto(reparto.clone(), &dicho)),
+            )
+        };
+        let mut v = vec![usar(inicio::RECOMENDADA, Reparto::recomendado(&c), &[])];
+        v.extend(
+            guardadas
+                .iter()
+                .map(|d| usar(&d.nombre, d.reparto.clone(), &d.faltan)),
+        );
+        v.extend(guardadas.into_iter().map(|d| -> RenglonMenu {
+            let nombre = d.nombre;
+            (
+                "Borrar".into(),
+                format!("Borrar «{nombre}»…"),
+                None,
+                Rc::new(move |x: &Rc<Interfaz>| x.dialogo_borrar_distribucion(nombre.clone())),
+            )
+        }));
+        if let Some(e) = falla {
+            let nada: AccionMenu = Rc::new(|_| {});
+            v.push((
+                "Guardadas".into(),
+                "Las que guardaste".into(),
+                Some(e),
+                nada,
+            ));
+        }
+        v
+    }
+
+    fn dialogo_borrar_distribucion(&self, nombre: String) {
+        self.abrir_dialogo(
+            &format!("Borrar «{nombre}»"),
+            "Se borra la distribución guardada. Los puestos que ves ahora no cambian, y tus rondas tampoco.",
+            false,
+            None,
+            "Borrar",
+            Box::new(move |x, _, _| {
+                let dicho = match inicio::borrar_distribucion(&x.datos, &nombre) {
+                    Ok(()) => (format!("Distribución «{nombre}» borrada."), false),
+                    Err(e) => (e, true),
+                };
+                x.mostrar_inicio();
+                x.mensaje_inicio(&dicho.0, dicho.1);
+            }),
+        );
+        self.ui.set_dialogo_foco_en_cancelar(true);
+    }
+
+    fn dialogo_guardar_distribucion(&self) {
+        if let Some(falta) = self.reparto.borrow().falta() {
+            return self.mensaje_inicio(falta, true);
+        }
+        self.abrir_dialogo(
+            inicio::GUARDAR_TITULO,
+            inicio::GUARDAR_TEXTO,
+            true,
+            None,
+            "Guardar",
+            Box::new(|x, nombre, _| x.guardar_distribucion(&nombre, false)),
+        );
+    }
+
+    /// Una del mismo nombre se reemplaza solo si la persona lo confirma.
+    fn guardar_distribucion(&self, nombre: &str, reemplazar: bool) {
+        let existe = inicio::leer_distribuciones(&self.datos, &refs(&self.conocidos))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|d| inicio::mismo_nombre(&d.nombre, nombre));
+        if let (Some(d), false) = (existe, reemplazar) {
+            let nombre = nombre.to_string();
+            self.abrir_dialogo(
+                &format!("Ya existe «{}»", d.nombre),
+                "Si la reemplazas, queda con los puestos que ves ahora y los anteriores se pierden.",
+                false,
+                None,
+                "Reemplazar",
+                Box::new(move |x, _, _| x.guardar_distribucion(&nombre, true)),
+            );
+            return self.ui.set_dialogo_foco_en_cancelar(true);
+        }
+        let hecho = inicio::guardar_distribucion(&self.datos, nombre, &self.reparto.borrow());
+        self.mostrar_inicio();
+        match hecho {
+            Ok(n) => self.mensaje_inicio(&format!("Distribución «{n}» guardada."), false),
+            Err(e) => self.mensaje_inicio(&e, true),
+        }
+    }
+
+    /// RON-023: el resumen antes de empezar. No se envía nada: eso sigue siendo «Enviar a todos» y «Sí».
+    pub fn dialogo_empezar(&self) {
+        if self.reparto.borrow().falta().is_some() {
+            return;
+        }
+        let sesion = |id: &str| {
+            let estado = self.cuentas.iter().find(|c| c.id == id)?.estado;
+            ["con-sesion", "sin-sesion"]
+                .iter()
+                .position(|s| estado == ajustes::texto_de_sesion(s))
+                .map(|p| p == 0)
+        };
+        let resumen = self.reparto.borrow().resumen(&self.specs, &sesion);
+        self.abrir_dialogo(
+            inicio::CONFIRMAR_TITULO,
+            &resumen,
+            false,
+            None,
+            inicio::CONFIRMAR_BOTON,
+            Box::new(|x, _, _| {
+                x.en_accion(|x, r| async move { x.entrar_a_la_ronda(&r, true).await })
+            }),
+        );
+        self.ui
+            .set_dialogo_cancelar_texto(inicio::CONFIRMAR_VOLVER.into());
+        self.ui.set_dialogo_texto_largo(true);
+        self.ui.set_capa_cual("empezar".into());
+    }
+
+    fn volver_al_inicio(&self, dicho: &str) {
+        self.empezada.set(false);
+        self.mensaje_inicio(dicho, false);
+        self.ui.invoke_ir(texto("inicio"));
+    }
+
+    /// Después de abrir las páginas de una ronda por empezar: quién no muestra dónde escribir. Solo avisa.
+    fn avisar_sin_sesion(&self, r: &Rc<Ronda>) {
+        let (yo, r) = (self.yo(), r.clone());
+        let _ = slint::spawn_local(async move {
+            // Todas a la vez: de a una, siete sin sesión tardarían más de un minuto y el aviso llegaría tarde.
+            let tareas: Vec<_> = r
+                .investigadores
+                .iter()
+                .filter_map(|id| {
+                    let (r, id) = (r.clone(), id.clone());
+                    slint::spawn_local(async move {
+                        let espera = Duration::from_millis(ajustes::ESPERA_COMPOSITOR_MS);
+                        let sesion = r.web.signed_in(&id, espera).await;
+                        (id, sesion)
+                    })
+                    .ok()
+                })
+                .collect();
+            let mut faltan = Vec::new();
+            for tarea in tareas {
+                let (id, Ok(sesion)) = tarea.await else {
+                    continue;
+                };
+                let Some(x) = yo.upgrade() else { return };
+                x.estado_cuenta(
+                    &id,
+                    ajustes::texto_de_sesion(if sesion { "con-sesion" } else { "sin-sesion" }),
+                );
+                if !sesion {
+                    faltan.push(id);
+                }
+            }
+            let Some(x) = yo.upgrade() else { return };
+            if !faltan.is_empty()
+                && x.es_la_ronda(&r)
+                && r.vista.borrow().sin_ronda
+                && x.ui.get_resultado().is_empty()
+            {
+                x.resultado(&inicio::aviso_sin_sesion(&faltan), true);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- ronda
+
+    /// La Puerta con lo elegido y la ronda activa del registro. Con una en curso se entra a ella y se abren sus páginas;
+    /// si no, se muestra la pantalla de inicio, sin abrir ninguna (RON-023).
     fn armar_ronda(&self) {
         // Un diálogo abierto era de la ronda anterior: su acción no pasa a la nueva.
         self.cerrar_capa();
-        let (investigadores, roles) = self.consejo_de_ajustes();
+        let reparto = self.reparto.borrow().clone();
         let c = refs(&self.conocidos);
+        if let Err(e) = inicio::conservar_la_de_antes(&self.datos, &reparto, &c) {
+            eprintln!("{e}");
+        }
+        let (investigadores, roles) = (reparto.investigan.clone(), reparto.roles());
         let nucleo = Rc::new(HiloNucleo::con_consejo(
             self.datos.clone(),
             ronda::consejo(&c, &refs(&investigadores), &roles),
@@ -1503,8 +1682,21 @@ impl Interfaz {
         ));
         self.poner_ronda(nucleo, investigadores, roles);
         self.en_accion(|x, r| async move {
-            x.poner_consejo(&r).await;
-            x.abrir_paneles(true);
+            let en_curso = r
+                .nucleo
+                .pedir(|p| {
+                    Ok::<_, std::io::Error>(p.ronda_actual().is_some() && !p.ronda_cerrada()?)
+                })
+                .await;
+            if matches!(en_curso, Ok(Ok(false))) {
+                // Si entretanto se fue a otra sección, se queda ahí.
+                if x.ui.get_seccion().is_empty() {
+                    x.volver_al_inicio("");
+                }
+            } else {
+                // Si el registro no se pudo leer, la Ronda dice por qué.
+                x.entrar_a_la_ronda(&r, false).await;
+            }
             // REG-019: las líneas ilegibles se dicen al abrir, no solo en el informe.
             let aviso = match r.nucleo.pedir(|p| p.aviso_del_registro()).await {
                 Ok(Ok(aviso)) => aviso,
@@ -1512,46 +1704,65 @@ impl Interfaz {
                 Err(e) => Some(e),
             };
             if let Some(aviso) = aviso {
-                x.resultado(&aviso, true);
+                if x.empezada.get() {
+                    x.resultado(&aviso, true);
+                } else {
+                    x.mensaje_inicio(&aviso, true);
+                }
             }
         });
     }
 
-    /// RON-021: sin una ronda abierta, un consejo distinto guardado en Ajustes se aplica sin reabrir la app.
-    fn aplicar_consejo(&self) {
-        let cambio = self.ronda.borrow().as_ref().is_some_and(|r| {
-            let (investigadores, roles) = self.consejo_de_ajustes();
-            r.vista.borrow().sin_ronda
-                && (investigadores != r.investigadores || roles != *r.roles.borrow())
-        });
-        if cambio {
-            self.en_accion(|x, r| async move {
-                if x.poner_consejo(&r).await {
-                    x.abrir_paneles(true);
-                }
-            });
+    /// Lleva a la ronda y abre sus páginas la primera vez. `otra`: con el reparto de la pantalla de inicio, soltando la
+    /// ronda terminada si la hay; si no, con el consejo que diga la Puerta.
+    async fn entrar_a_la_ronda(&self, r: &Rc<Ronda>, otra: bool) {
+        if let Err(e) = self.poner_consejo(r, otra).await {
+            return self.mensaje_inicio(&format!("No se pudo empezar la ronda: {e}"), true);
+        }
+        self.empezada.set(true);
+        self.resultado("", false);
+        let seccion = self.ui.get_seccion();
+        if seccion.is_empty() || seccion == "inicio" {
+            self.ui.invoke_ir(texto("ronda"));
+            self.ui.invoke_enfocar(texto("ventana"));
+        }
+        let nueva = self
+            .ronda
+            .borrow()
+            .as_ref()
+            .is_some_and(|r| !r.paginas_pedidas.replace(true));
+        if nueva {
+            self.abrir_paneles(true);
         }
     }
 
-    /// Pregunta a la Puerta qué consejo vale y, si no es el de `r`, pone una Ronda con él sobre el mismo núcleo. Si la
-    /// Puerta no responde no cambia nada: el refresco que sigue dice por qué.
-    async fn poner_consejo(&self, r: &Rc<Ronda>) -> bool {
-        let (investigadores, roles) = self.consejo_de_ajustes();
-        let vale = r
+    /// Pregunta a la Puerta qué consejo vale y, si no es el de `r`, pone una Ronda con él sobre el mismo núcleo.
+    async fn poner_consejo(&self, r: &Rc<Ronda>, otra: bool) -> Result<(), String> {
+        let reparto = self.reparto.borrow().clone();
+        let (investigadores, roles) = r
             .nucleo
-            .pedir(move |p| p.usar_consejo(investigadores, roles))
-            .await;
-        let Ok((investigadores, roles)) = vale else {
-            return false;
-        };
+            .pedir(move |p| {
+                let (investigan, roles) = (reparto.investigan.clone(), reparto.roles());
+                if otra {
+                    p.empezar_otra(investigan, roles)
+                } else {
+                    Ok(p.usar_consejo(investigan, roles))
+                }
+            })
+            .await
+            .and_then(|v| v.map_err(|e| e.to_string()))?;
+        if otra {
+            // La primera captura de una ronda no tiene con qué comparar su continuidad.
+            r.navegaciones.borrow_mut().clear();
+        }
         if investigadores == r.investigadores && roles == *r.roles.borrow() {
-            return false;
+            return Ok(());
         }
         for (id, _) in r.paneles() {
             r.web.close(&id);
         }
         self.poner_ronda(r.nucleo.clone(), investigadores, roles);
-        true
+        Ok(())
     }
 
     /// Si `r` sigue siendo la Ronda de la ventana.
@@ -1577,6 +1788,7 @@ impl Interfaz {
             navegaciones: RefCell::default(),
             aviso_omitido: Cell::new(false),
             ocupado: Cell::new(false),
+            paginas_pedidas: Cell::new(false),
             caidas_vistas: RefCell::default(),
             roles_mostrados: RefCell::default(),
             investigadores_cerrados: Cell::new(false),
@@ -1931,6 +2143,7 @@ impl Interfaz {
             let sin_retiro = p.retirables()?.err();
             let sin_reemplazo = p.reemplazables()?.err();
             let ronda_actual = p.ronda_actual().map(String::from);
+            let cerrada = p.ronda_cerrada()?;
             let (sin_informe, sin_verificacion) = match &ronda_actual {
                 None => (true, true),
                 Some(id) => {
@@ -1949,6 +2162,7 @@ impl Interfaz {
                 estados,
                 situacion,
                 ronda_actual,
+                cerrada,
                 sin_informe,
                 sin_verificacion,
                 sin_retiro,
@@ -1967,6 +2181,7 @@ impl Interfaz {
                     estados,
                     situacion,
                     ronda_actual,
+                    cerrada,
                     sin_informe,
                     sin_verificacion,
                     sin_retiro,
@@ -2002,7 +2217,11 @@ impl Interfaz {
                         r.falla_envio.borrow_mut().clear();
                     }
                     r.etapa.set(paso.etapa);
-                    if etapa_de_roles(paso.etapa) != r.investigadores_cerrados.get() {
+                    ui.set_hay_ultima(cerrada);
+                    // En la pantalla de inicio no se abre ninguna página.
+                    if x.empezada.get()
+                        && etapa_de_roles(paso.etapa) != r.investigadores_cerrados.get()
+                    {
                         x.cambiar_de_parte(&r, !r.investigadores_cerrados.get());
                     }
                     let situacion = r
@@ -2058,6 +2277,7 @@ impl Interfaz {
                         estados: ids.iter().cloned().zip(estados.iter().copied()).collect(),
                         accion_visible: situacion.accion,
                         sin_ronda: ronda_actual.is_none(),
+                        cerrada,
                         sin_informe,
                         sin_verificacion,
                         sin_retiro,
@@ -2123,6 +2343,9 @@ impl Interfaz {
             }
             if let Some(x) = yo.upgrade() {
                 x.refrescar();
+                if sondeo {
+                    x.avisar_sin_sesion(&r);
+                }
             }
             if sondeo {
                 sondear(yo, r).await;
@@ -2945,7 +3168,7 @@ impl Interfaz {
         );
     }
 
-    /// D13: la ronda queda en el registro, abandonada, y se vuelve a Pregunta con el consejo de Ajustes (RON-021).
+    /// D13: la ronda queda en el registro, abandonada, y se vuelve a la pantalla de inicio (RON-023).
     pub fn dialogo_abandonar(&self) {
         if self
             .ronda
@@ -2972,8 +3195,7 @@ impl Interfaz {
                         Ok(()) => {
                             r.navegaciones.borrow_mut().clear();
                             r.vista.borrow_mut().sin_ronda = true;
-                            x.resultado(ronda::ABANDONADA, false);
-                            x.aplicar_consejo();
+                            x.volver_al_inicio(ronda::ABANDONADA);
                         }
                         Err(e) => x.resultado(&format!("No se pudo abandonar la ronda: {e}"), true),
                     }
@@ -4345,6 +4567,8 @@ impl Interfaz {
             return;
         };
         let renglones = match cual {
+            "distribucion" => self.renglones_de_distribuciones(),
+            _ if cual.starts_with("puesto:") => self.renglones_del_puesto(&cual["puesto:".len()..]),
             "panel" => [
                 self.renglones_del_panel(&r),
                 self.renglones_de_repegado(&r),
@@ -4851,6 +5075,7 @@ impl Interfaz {
         let vista = r.vista.borrow();
         let grupo = "Ronda".to_string();
         let sin_ronda = vista.sin_ronda;
+        let ocupado = r.ocupado.get();
         let ocultar = !r.roles_mostrados.borrow().is_empty() && !r.investigadores_cerrados.get();
         let recapturar = |rol: &'static str| -> AccionMenu {
             Rc::new(move |x: &Rc<Interfaz>| {
@@ -4959,6 +5184,22 @@ impl Interfaz {
                 }),
             ),
             (
+                grupo.clone(),
+                if sin_ronda {
+                    inicio::VOLVER_A_LOS_PUESTOS
+                } else {
+                    inicio::EMPEZAR_OTRA
+                }
+                .into(),
+                // Mientras se pega o se captura, la ronda se abre al terminar: con los puestos de antes.
+                if ocupado {
+                    Some(inicio::EN_ACCION.to_string())
+                } else {
+                    (!sin_ronda && !vista.cerrada).then(|| inicio::RONDA_SIN_TERMINAR.to_string())
+                },
+                Rc::new(|x: &Rc<Interfaz>| x.volver_al_inicio("")),
+            ),
+            (
                 grupo,
                 "Abandonar la ronda".into(),
                 sin_ronda.then(|| "No hay una ronda abierta.".to_string()),
@@ -4996,6 +5237,7 @@ impl Interfaz {
         let ui = &self.ui;
         ui.set_dialogo_titulo(texto(titulo));
         ui.set_dialogo_texto(texto(texto_));
+        ui.set_dialogo_texto_largo(false);
         ui.set_dialogo_con_campo(con_campo);
         ui.set_dialogo_campo(SharedString::new());
         ui.set_dialogo_casilla_texto(texto(casilla.unwrap_or("")));

@@ -120,25 +120,25 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Plataforma: ambas
 
 ### RON-017 · Diálogo para abandonar la ronda
-- Qué hace: «Abandonar la ronda» abre el diálogo con ese título, el texto «La ronda queda en el registro y en el Historial, y vuelves a la etapa Pregunta. No se puede retomar.» y el botón «Abandonar la ronda»; al aceptar, abandona (REG-016), aplica el consejo de Ajustes (RON-021), olvida las navegaciones guardadas al capturar y dice «Ronda abandonada. Escribe la pregunta nueva.».
-- Condición y resultado observable: tras aceptar, el paso es «Pegar la pregunta en los paneles» y el archivo del registro tiene una línea más, la del cierre.
+- Qué hace: «Abandonar la ronda» abre el diálogo con ese título, el texto «La ronda queda en el registro y en el Historial. Vuelves a la pantalla de inicio. No se puede retomar.» y el botón «Abandonar la ronda»; al aceptar, abandona (REG-016), olvida las navegaciones guardadas al capturar, vuelve a la pantalla de inicio (RON-023) y dice «Ronda abandonada. Queda en el Historial.».
+- Condición y resultado observable: tras aceptar se ve la pantalla de inicio y el archivo del registro tiene una línea más, la del cierre.
 - Fuente: unity/Assets/Interfaz/PantallaRonda.cs:810-821 ; unity/Assets/Interfaz/PantallaRonda.cs:1390-1391
 - Prueba: vector — unity/Assets/Interfaz/PruebaRonda.cs:253-260 («abandonar la ronda»)
 - Plataforma: ambas
 
 ## Invariantes
 
-### RON-018 · Clases investigador y operador
-- Qué hace: cada proveedor trae en datos/proveedores.json su «clase», «investigador» u «operador». Los siete Elegir de investigadores ofrecen solo los de clase investigador y los de integrador, verificadores y redactor solo los de clase operador; uno sin clase puede ir en cualquier lugar. Los investigadores por defecto son chatgpt, gemini, claude, grok, mistral, muse y consensus. Si un investigador guardado ya no existe, su lugar lo toma el primero de los de defecto que no esté en uso (PART-055, PART-075).
-- Condición y resultado observable: con el teclado, el Elegir del investigador 1 no ofrece a DeepSeek y el del integrador no ofrece a ChatGPT; Consensus es el investigador 7 en la primera apertura y también con una selección guardada que nombra a un proveedor que ya no existe.
-- Fuente: crates/nucleo/src/datos.rs (ids_de_clase) ; crates/nucleo/src/ronda.rs (INVESTIGADORES_POR_DEFECTO) ; crates/app/src/interfaz.rs (ids_inv, ids_op)
-- Prueba: `ronda` y `datos` de crates/nucleo ; pruebainterfaz «con el teclado, cada Elegir recorre solo los de su clase» y «los siete Elegir…»
+### RON-018 · Cualquier proveedor en cualquier lugar que su página permita (PART-084)
+- Qué hace: no hay clases de proveedores: cualquiera puede investigar, integrar, verificar o redactar. Los límites salen de cómo es su página (RON-022): nadie con tope de caracteres por mensaje toma un puesto, nadie que no reciba archivos integra ni redacta, y nadie con tope de tamaño de archivo redacta. Los investigadores por defecto son chatgpt, gemini, claude, grok, mistral, muse y consensus. Si un investigador guardado ya no existe, su lugar lo toma el primero de los de defecto que no esté en uso (PART-055, PART-075).
+- Condición y resultado observable: Claude puede integrar y Kimi investigar; Consensus no puede integrar, y la app dice por qué.
+- Fuente: decisión 2A de Juan, 2026-12-31 ; ADR-0017 ; crates/nucleo/src/inicio.rs (impedimento) ; crates/nucleo/src/ronda.rs (INVESTIGADORES_POR_DEFECTO)
+- Prueba: automática — nucleo (cada_movimiento_de_la_tabla y las que siguen) y pruebainterfaz («un puesto que no se puede dar dice por qué y no mueve a nadie»)
 - Plataforma: ambas
 
 ### RON-019 · Verificador 3 opcional
 - Qué hace: el consejo tiene un tercer verificador opcional: «Ninguno» o un operador, Perplexity por defecto. Se guarda como `verificador3` después de `verificador2`; `""` es «Ninguno». Si falta en el archivo o no es conocido, toma el defecto si no choca con otro rol, y si no, «Ninguno»; un verificador 3 guardado que choca devuelve todos los defectos; un redactor igual a cualquiera de los tres pasa a ser el integrador. Al guardar, los verificadores tienen que ser distintos entre sí («Los verificadores tienen que ser proveedores distintos.»), del integrador y del redactor. En verificación trabajan los dos o los tres; reemplaza en esto a RON-005, RON-006, RON-007 y RON-008 (PART-056).
 - Condición y resultado observable: con «Ninguno», «Prompt pegado en GLM y Qwen. Revísalo y envíalo.» y tres paneles en el recorrido; con Perplexity, «Prompt pegado en GLM, Qwen y Perplexity. Revísalo y envíalo.» y cuatro.
-- Fuente: crates/nucleo/src/ronda.rs (RolesElegidos, verificadores, leer_roles_con, validar_consejo, guardar_con)
+- Fuente: crates/nucleo/src/ronda.rs (RolesElegidos, verificadores, validar_consejo, guardar)
 - Prueba: `ronda_el_verificador_3_es_opcional_y_va_en_su_lugar` (crates/nucleo) ; pruebaronda «pegar en los tres verificadores» y el grupo «ronda con «Ninguno» de verificador 3»
 - Plataforma: ambas
 
@@ -150,8 +150,8 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Plataforma: ambas
 
 ### RON-021 · Cada ronda con su consejo (PART-081)
-- Qué hace: la ronda guarda al abrirse su flujo, sus etapas, sus investigadores y quién ocupa cada puesto, y sigue con ellos aunque cambien los Ajustes o se reabra la app. El consejo de Ajustes se aplica sin reabrir la app: al volver a la Ronda si no hay ninguna abierta, o al abandonarla. «Ronda nueva con las respuestas copiadas» conserva el consejo de la ronda que copia. Una ronda anterior a esta parte no trae esos campos: es Investigación completa y sigue con el consejo de Ajustes, como antes.
-- Condición y resultado observable: con una ronda abierta, guardar otro consejo no cambia sus paneles; al abandonarla, los paneles son los del consejo nuevo.
+- Qué hace: la ronda guarda al abrirse su flujo, sus etapas, sus investigadores y quién ocupa cada puesto, y sigue con ellos aunque se elijan otros o se reabra la app. Los puestos de la pantalla de inicio se aplican sin reabrir la app, al confirmar la ronda siguiente (RON-023). «Ronda nueva con las respuestas copiadas» conserva el consejo de la ronda que copia. Una ronda anterior a esta parte no trae esos campos: es Investigación completa y sigue con el consejo de Ajustes, como antes.
+- Condición y resultado observable: con una ronda abierta, elegir otros puestos no cambia sus paneles; al abandonarla y empezar otra, los paneles son los nuevos.
 - Fuente: ADR-0016
 - Prueba: automática — nucleo (la_ronda_abierta_sigue_con_su_consejo_aunque_cambie_ajustes, una_ronda_de_la_0_3_5_se_restaura_igual) y pruebaronda
 - Plataforma: ambas
@@ -163,8 +163,36 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Prueba: automática — nucleo (reemplazar_al_integrador…, reemplazar_a_un_verificador…, quien_puede_entrar_en_cada_puesto) y pruebaronda
 - Plataforma: ambas
 
-### INV-RON-001 · En Ajustes, un rol nunca investiga
-- Qué nunca pasa: el integrador, un verificador o el redactor de Ajustes aparecen en el pool de investigadores. Dentro de una ronda, un investigador puede tomar un puesto que quedó vacante (RON-022).
+### RON-023 · Pantalla de inicio (PART-085, PART-086)
+- Qué hace: sin una ronda en curso, la app abre en la pantalla de inicio y no abre ninguna página. Muestra el flujo elegido (hoy uno, «Investigación completa»), la distribución y quién hace qué: «Investigan», «Integra», «Verifican», «Redacta» y «No participan». «Empezar con Investigación completa» abre un resumen con los puestos, los mensajes en total, las sesiones y los avisos; nada empieza hasta «Sí, empezar», y nada se envía. Si falta un puesto, el botón está apagado y dice cuál. Al empezar se abren las páginas; si alguna no muestra dónde escribir, la app lo avisa y no frena. Con una ronda en curso se entra directo a ella. «Ronda…» ofrece «Volver a los puestos» antes de pegar la pregunta y «Empezar otra ronda» con el informe armado; entre medio está apagado. Con una ronda terminada, «Ver la última ronda» vuelve a ella.
+- Condición y resultado observable: al reabrir después de abandonar o terminar una ronda se ve la pantalla de inicio, con los puestos de la última vez y ninguna página abierta.
+- Fuente: propuesta de los flujos, aprobada por Juan el 2026-12-31 ; ADR-0017
+- Prueba: automática — nucleo (empezar_otra_solo_suelta_una_ronda_terminada, inicio) ; pruebainterfaz, las tres fases ; pruebaronda («con el informe armado, se va a la pantalla de inicio y se vuelve a ver la última ronda», «con la ronda en curso no se puede empezar otra»)
+- Plataforma: ambas
+
+### RON-024 · Mover a un proveedor (PART-084, PART-085)
+- Qué hace: se arrastra a otro lugar o se usa su botón «Mover a…», que ofrece lo mismo con el teclado y con el lector. En un puesto ocupado, los dos se intercambian en un solo paso. En «Investigan» y «Verifican» se suma mientras haya lugar (siete y tres) y, si está lleno, se intercambia con quien quedó debajo. Quien integra puede además redactar. Si uno de los dos no puede tomar el lugar que le toca, no se mueve nadie y la app dice por qué. Soltar donde no se ve ningún lugar no mueve a nadie. Después de mover con el teclado, el foco sigue al proveedor.
+- Condición y resultado observable: soltar a ChatGPT sobre Kimi deja «ChatGPT integra. Kimi investiga.» y siguen siendo siete los que investigan.
+- Fuente: propuesta de los flujos, sección 4 ; crates/nucleo/src/inicio.rs (mover, al_soltar, destinos)
+- Prueba: automática — nucleo (inicio) y pruebainterfaz («arrastrar a un proveedor sobre otro…», «con el teclado, «Mover a…» hace lo mismo…»)
+- Plataforma: ambas
+
+### RON-025 · Distribuciones con nombre (PART-084, PART-085)
+- Qué hace: «Guardar como…» guarda los puestos con un nombre de hasta 40 caracteres en `distribuciones.json`, dentro de la carpeta de datos. «Distribución: {nombre}» elige una o borra una propia. «Recomendada» existe siempre y no se cambia. Reemplazar una del mismo nombre y borrar piden confirmación. La primera vez, lo elegido en Ajustes hasta la 0.3.5 queda como «La que usabas», si no era la recomendada. Un archivo que no se puede leer no se sobrescribe. Si una nombra a un proveedor que ya no está, su puesto queda vacío y se dice.
+- Condición y resultado observable: guardar, volver a «Recomendada» y elegir la guardada trae los mismos puestos.
+- Fuente: propuesta de los flujos, sección 3 ; crates/nucleo/src/inicio.rs
+- Prueba: automática — nucleo (inicio) y pruebainterfaz («una distribución se guarda con nombre y se vuelve a usar», «reemplazar una distribución se pregunta…»)
+- Plataforma: ambas
+
+### RON-026 · Marca de skills (PART-084, PART-085)
+- Qué hace: cada proveedor lleva color, ícono y texto: «Con skills», «Sin skills» o «Skills sin comprobar», según `skills` en datos/proveedores.json. Dice si su página permite skills, no cuáles hay instaladas. El resumen avisa quién investigará sin research-protocol y quién va sin skills en los demás puestos.
+- Condición y resultado observable: GLM, Qwen, DeepSeek, Perplexity y Consensus dicen «Sin skills»; los otros siete, «Con skills».
+- Fuente: dato de Juan, 2026-12-31, que pidió no comprobarlo
+- Prueba: automática — nucleo (cada_proveedor_del_motor_tiene_sus_terminos_y_su_marca_de_skills) y pruebainterfaz («cada proveedor dice si es con skills o sin skills»)
+- Plataforma: ambas
+
+### INV-RON-001 · Al empezar, quien tiene un puesto nunca investiga
+- Qué nunca pasa: una ronda empieza con el integrador, un verificador o el redactor entre los investigadores. Dentro de una ronda, un investigador puede tomar un puesto que quedó vacante (RON-022).
 - Fuente: motor/Runtime/Roles.cs:146-147
 - Prueba: vector — motor/Tests/RondaPruebas.cs:166 (ElPoolSonTodosMenosLosRoles)
 

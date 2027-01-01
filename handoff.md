@@ -55,7 +55,6 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - El consejo de una ronda está en su hecho `ronda`, más sus `reemplazo` en orden; sin esos campos, en Ajustes. La Puerta es la dueña y la interfaz se lo pide con `consejo()` y `usar_consejo()`. No leer seleccion-proveedores.json para saber quién trabaja en una ronda abierta. ADR-0016.
 - `Ronda.roles` de la interfaz es un RefCell: cambia con un reemplazo. `Ronda` se arma de nuevo, sobre el mismo núcleo, cuando se aplica otro consejo: después de un `await`, `es_la_ronda` dice si la que se tenía sigue en la ventana.
 - Un investigador puede tener además un puesto: la lista tiene dos filas con el mismo id y muestra una.
-- Sigue la parte 2: la pantalla de inicio (propuestas/flujos-de-trabajo.md, sección 10, en los archivos del proyecto). Ahí se decide qué se ve al abrir la app después de una ronda con su informe: hoy se sigue mostrando esa ronda.
 - Falta probar un reemplazo con las páginas reales.
 
 # Lote 7 · mejoras 1, 3, 4, 6, 7 y 8 (2026-12-31)
@@ -69,3 +68,13 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - El PR 9 se fusiona con un commit de fusión: con squash, el PR 8 choca en nueve archivos.
 - Una página que no queda vacía frena hasta 60 s a las que siguen, como antes: se pega en orden.
 - Falta en el PC: tiempo y memoria con páginas reales, abrir la app dos veces, y qué proveedores dejan saber que la página sigue escribiendo.
+
+# Lote 8 · la pantalla de inicio (2026-12-31)
+
+- PART-084, 085 y 086, sobre la rama del lote 6. ADR-0017. Los textos están en lotes/lote-8-flujos-parte-2.md, en los archivos del proyecto.
+- `Interfaz.reparto` es lo elegido para la ronda siguiente; el consejo de la ronda abierta sigue en la Puerta. `empezada` dice si se entró a una ronda: sin eso, «Ronda» lleva a la pantalla de inicio y no se abre ninguna página.
+- Las reglas están en crates/nucleo/src/inicio.rs. La ventana solo dibuja: una regla nueva va ahí, con su prueba.
+- La ventana se puede dibujar y manejar en Linux sin Windows: lotes/parte-2/banco-de-pantalla.rs, en los archivos del proyecto. Sirve para el arrastre, el foco y el ancho; no para las páginas ni para la letra de Windows.
+- pruebaronda empieza cada ronda con `empezar_con`, por el camino de la persona. Sus roles (DeepSeek integra y redacta) hoy no se podrían elegir con el ratón: entran con `poner_reparto`.
+- Las reglas visuales están en DESIGN.md (PART-087): toda pantalla o menú nuevo usa sus componentes, y una prueba de ventana.rs falla con un color o un tamaño suelto.
+- Sigue la parte 3, Contraste: su tarjeta y sus casillas van en esta pantalla.

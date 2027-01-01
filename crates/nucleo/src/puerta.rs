@@ -7,6 +7,7 @@ use crate::archivos;
 use crate::datos;
 use crate::dominio;
 use crate::informe;
+use crate::inicio::{Grupo, impedimento};
 use crate::parseos;
 use crate::prompts;
 use crate::registro::{self, Hecho, RegistroLeido};
@@ -1585,6 +1586,31 @@ impl Puerta {
         self.cerrar_ronda("abandonada")?;
         self.olvidar_ronda();
         Ok(())
+    }
+
+    /// REG-018: si la ronda actual ya terminó: tiene su línea de cierre.
+    pub fn ronda_cerrada(&mut self) -> io::Result<bool> {
+        let Some(id) = self.ronda_actual.as_deref().map(Text::from) else {
+            return Ok(false);
+        };
+        Ok(self
+            .leer_registro()?
+            .hechos
+            .iter()
+            .any(|h| es_de(h, "cierre", &id)))
+    }
+
+    /// RON-023: suelta la ronda terminada y toma este consejo para la siguiente. Una sin terminar sigue con el suyo.
+    /// Devuelve el que vale.
+    pub fn empezar_otra(
+        &mut self,
+        investigadores: Vec<String>,
+        roles: RolesElegidos,
+    ) -> io::Result<(Vec<String>, RolesElegidos)> {
+        if self.ronda_cerrada()? {
+            self.olvidar_ronda();
+        }
+        Ok(self.usar_consejo(investigadores, roles))
     }
 
     fn olvidar_ronda(&mut self) {
@@ -4338,12 +4364,10 @@ impl Puerta {
         let leido = self.leer_registro()?;
         let fuera = retiros(&leido.hechos, &id);
         let verificadores = self.roles.verificadores();
-        let sin_limite = |p: &str| {
-            let (maximo, _) = chatcog::specs::attachments(&self.specs, p, false);
-            chatcog::specs::max_message_chars(&self.specs, p).is_none()
-                && (puesto == "verificador" || maximo != Some(0))
-                && (puesto != "redactor"
-                    || chatcog::specs::max_file_bytes(&self.specs, p).is_none())
+        let grupo = match puesto {
+            "integrador" => Grupo::Integra,
+            "redactor" => Grupo::Redacta,
+            _ => Grupo::Verifican,
         };
         let entran = datos::ids_de_la_ronda(&self.specs)
             .into_iter()
@@ -4353,7 +4377,7 @@ impl Puerta {
                     && !verificadores.contains(&p.as_str())
                     && (puesto != "verificador"
                         || (*p != self.roles.integrador && *p != self.roles.redactor))
-                    && sin_limite(p)
+                    && impedimento(&self.specs, p, grupo).is_none()
             })
             .collect();
         Ok((entran, puesto == "verificador" && verificadores.len() > 1))
@@ -10633,6 +10657,37 @@ sobre la dosis? Mostrar más"
             (p.conversacion_actual(), p.ronda_actual(), p.indice_ronda),
             (Some("b"), Some("r-b"), 5)
         );
+    }
+
+    /// RON-023: con la ronda terminada, el consejo de la pantalla de inicio vale para la siguiente, en la misma
+    /// conversación; con una abierta, no cambia nada.
+    #[test]
+    fn empezar_otra_solo_suelta_una_ronda_terminada() {
+        let c = Carpeta::nueva("empezar-otra");
+        let mut p = ronda_hasta_la_redaccion(&c.0);
+        let (primera, conversacion) = (
+            p.ronda_actual().map(String::from),
+            p.conversacion_actual().map(String::from),
+        );
+        let suyo = p.consejo();
+        let dos = vec!["claude".to_string(), "muse".to_string()];
+        let roles = RolesElegidos::new("chatgpt", "qwen", "deepseek", "chatgpt");
+        assert!(!p.ronda_cerrada().unwrap());
+        assert_eq!(p.empezar_otra(dos.clone(), roles.clone()).unwrap(), suyo);
+        assert_eq!(p.ronda_actual().map(String::from), primera);
+        informe_de(&mut p);
+        assert!(p.ronda_cerrada().unwrap());
+        assert_eq!(
+            p.empezar_otra(dos.clone(), roles.clone()).unwrap(),
+            (dos.clone(), roles)
+        );
+        assert_eq!(p.ronda_actual(), None);
+        assert!(!p.ronda_cerrada().unwrap());
+        assert_eq!(p.paso_siguiente().unwrap().etapa, "pregunta");
+        p.abrir_ronda("¿Otra?").unwrap();
+        assert_eq!(p.conversacion_actual().map(String::from), conversacion);
+        let hechos = hechos_de(&c.0, &p);
+        assert_eq!(de_tipo(&hechos, "ronda").count(), 2);
     }
 
     /// REG-018: el informe cierra la ronda una sola vez, y al reabrir la app se la sigue viendo.
