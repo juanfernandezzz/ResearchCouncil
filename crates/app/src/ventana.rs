@@ -557,7 +557,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
         in property <[string]> nombres-verificador3;
         in-out property <int> idx-verificador3;
         in property <[string]> etiquetas-rol;
-        in property <string> aviso-reabrir;
+        in property <string> aviso-consejo;
         in property <string> mensaje;
         in property <bool> mensaje-problema;
         in property <string> texto-cuentas;
@@ -946,7 +946,7 @@ export struct CasillaDialogo { texto: string, marcada: bool, fija: bool }
                                     Elegir { etiqueta: root.etiquetas-rol[2]; opciones: root.nombres; indice <=> root.idx-verificador2; }
                                     Elegir { etiqueta: root.etiquetas-rol[3]; opciones: root.nombres-verificador3; indice <=> root.idx-verificador3; }
                                     Elegir { etiqueta: root.etiquetas-rol[4]; opciones: root.nombres-rol; indice <=> root.idx-redactor; }
-                                    if !root.primer-arranque : Secundario { text: root.aviso-reabrir; }
+                                    if !root.primer-arranque : Secundario { text: root.aviso-consejo; }
                                     HorizontalLayout { alignment: start; Boton { text: "Guardar"; primario: true; clicked => { root.guardar(); } } }
                                     Parrafo {
                                         text: root.mensaje;

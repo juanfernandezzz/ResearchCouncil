@@ -4,8 +4,8 @@
 //! 1, primer arranque: las combinaciones inválidas se rechazan con su texto y no escriben nada; una
 //!    válida escribe el archivo; la sesión se deduce del compositor; se siembra una ronda en el registro.
 //! 2, al reabrir: la Ronda usa el consejo guardado y restaura la ronda activa; un cambio en Ajustes se
-//!    guarda y no se aplica hasta reabrir.
-//! 3, al reabrir otra vez: el cambio quedó aplicado.
+//!    guarda, no toca la ronda abierta y se aplica al abandonarla.
+//! 3, al reabrir otra vez: el cambio sigue.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -558,16 +558,16 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         &ruta,
     );
 
-    let sin_grok: Vec<&str> = INVESTIGADORES_ESPERADOS
-        .iter()
-        .copied()
-        .filter(|id| *id != "grok")
-        .collect();
+    let sin_grok = sin_grok();
     i.poner_investigadores(&sin_grok);
     ui.invoke_guardar();
     esperar(50).await;
     let mensaje = ui.get_mensaje();
-    a.anotar(mensaje == ajustes::GUARDADO, "cambio guardado", &mensaje);
+    a.anotar(
+        mensaje == ajustes::CONSEJO_GUARDADO,
+        "cambio guardado",
+        &mensaje,
+    );
 
     // PART-055 (AC5): Muse es de clase investigador: no se ofrece de integrador, verificador ni redactor.
     let muse_de_operador = indice(i, "muse") >= 0 || ui.get_nombres().iter().any(|n| n == "Muse");
@@ -596,7 +596,7 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
     comprobar_ronda(
         a,
         i,
-        "el cambio no se aplica antes de reabrir",
+        "con una ronda abierta, el consejo guardado no la cambia",
         &INVESTIGADORES_ESPERADOS,
     );
     // Para la fase 3: un archivo con el tema y sin el tamaño; el tema se conserva.
@@ -605,6 +605,18 @@ async fn fase2(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
         "{\"tema\":\"oscuro\"}",
     )
     .map_err(|e| e.to_string())?;
+    // RON-021: al abandonar la ronda se aplica el consejo guardado, sin reabrir.
+    i.dialogo_abandonar();
+    ui.invoke_dialogo_aceptar();
+    // La fila al frente se marca en el refresco que sigue a las filas nuevas.
+    let lista = |i: &Interfaz| {
+        i.filas.iter().filter(|f| !f.rol).count() == sin_grok.len()
+            && i.filas.iter().any(|f| f.actual)
+    };
+    hasta(30, || lista(i) && !ui.get_ocupado()).await;
+    // En la etapa Pregunta aparece el campo de la pregunta y baja la lista: se arrastra cuando ya está en su sitio.
+    esperar(300).await;
+    comprobar_ronda(a, i, "el cambio se aplica al abandonar la ronda", &sin_grok);
     arrastrar_una_fila(a, i).await;
     Ok(())
 }
@@ -666,9 +678,11 @@ async fn arrastrar_una_fila(a: &mut Anotador, i: &Rc<Interfaz>) {
             )),
         "arrastrar una fila la mueve y guarda el orden",
         &format!(
-            "antes [{}], después [{}]; al frente «{actual_antes}» y después «{actual_despues}»; apariencia.json {archivo}",
+            "antes [{}], después [{}]; al frente «{actual_antes}» y después «{actual_despues}»; la lista en y {}, y al terminar en {}; apariencia.json {archivo}",
             antes.join(","),
-            despues.join(",")
+            despues.join(","),
+            y - 24.0,
+            ui.get_filas_y()
         ),
     );
     // Una fila que no está al frente: así el clic tiene algo que cambiar.
@@ -701,17 +715,25 @@ async fn arrastrar_una_fila(a: &mut Anotador, i: &Rc<Interfaz>) {
 
 // ---------------------------------------------------------------- fase 3
 
-async fn fase3(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
-    let ui = &i.ui;
-    let sin_grok: Vec<&str> = INVESTIGADORES_ESPERADOS
+fn sin_grok() -> Vec<&'static str> {
+    INVESTIGADORES_ESPERADOS
         .iter()
         .copied()
         .filter(|id| *id != "grok")
-        .collect();
+        .collect()
+}
+
+async fn fase3(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
+    let ui = &i.ui;
     // PART-059 (AC5): la fase 2 arrastró Gemini debajo de ChatGPT; el orden vale al reabrir.
-    let mut en_su_orden = sin_grok.clone();
+    let mut en_su_orden = sin_grok();
     en_su_orden.swap(0, 1);
-    comprobar_ronda(a, i, "el cambio se aplica al reabrir", &en_su_orden);
+    comprobar_ronda(
+        a,
+        i,
+        "el consejo y el orden siguen al reabrir",
+        &en_su_orden,
+    );
     let investigadores: Vec<String> = i
         .filas
         .iter()

@@ -21,7 +21,7 @@ Propósito: armar para el integrador la tabla anonimizada de hallazgos de los in
 - Plataforma: ambas
 
 ### INT-003 · Prompt del integrador desde la plantilla
-- Qué hace: sustituye `{{PREGUNTA}}` y `{{HALLAZGOS}}` en la plantilla del integrador; la plantilla pide primera línea «TITULO: …», cinco secciones (la quinta «QUE CONVIENE RESCATAR») y una referencia [H##] por párrafo, salvo el que empieza con «LA TABLA NO ALCANZA».
+- Qué hace: sustituye en la plantilla del integrador `{{PREGUNTA}}`, `{{LEYERON}}` (cuántos investigadores entregaron su revisión) y `{{N}}` (cuántas respuestas hay); la tabla va en su archivo; la plantilla pide primera línea «TITULO: …», cinco secciones (la quinta «QUE CONVIENE RESCATAR») y una referencia [H##] por párrafo, salvo el que empieza con «LA TABLA NO ALCANZA».
 - Condición y resultado observable: el prompt armado coincide con el de referencia de TypeScript.
 - Fuente: motor/Runtime/Prompts.cs:105-106 ; packages/analysis/src/prompt-integrador.ts:49 ; packages/analysis/src/prompt-integrador.ts:73 ; packages/analysis/src/prompt-integrador.ts:85-87
 - Prueba: vector — motor/Tests/PromptsPruebas.cs:25 (LosPromptsSonLosMismosQueArmaElTypeScript) ; motor/Tests/Referencias.g.cs:217 (Prompts)
@@ -75,6 +75,13 @@ Propósito: armar para el integrador la tabla anonimizada de hallazgos de los in
 - Fuente: crates/nucleo/src/puerta.rs (adjuntos_para) ; crates/app/src/interfaz.rs (pegar_rol_armado) ; crates/nucleo/src/informe.rs (marcar_referencias)
 - Prueba: vector — crates/nucleo/src/informe.rs (las_citas_de_archivos_pasan_los_controles_del_integrador_y_del_redactor) ; crates/app/src/pruebaronda.rs («archivos de las respuestas en la integración»)
 - Plataforma: Windows (el arrastre usa WebView2)
+
+### INT-011 · Las fuentes que cita cada respuesta (PART-092)
+- Qué hace: tras la tabla de hallazgos, el archivo del integrador trae la lista «FUENTES QUE CITA CADA RESPUESTA», hecha por la app con los enlaces de la última respuesta de cada investigador: una línea por página con las P que la citan, primero las compartidas. Dos enlaces son la misma página si solo difieren en el esquema, «www.», las mayúsculas del host, la barra final, el fragmento o los parámetros de rastreo conocidos («utm_*», «gclid», «srsltid» y otros); con otra query se cuentan aparte y, si al limpiarlas se ven iguales, llevan un número. Los enlaces pasan por el mismo filtro que los de la revisión de pares, y los que delatan a un proveedor no van y se cuentan.
+- Condición y resultado observable: sin enlaces en ninguna respuesta no hay lista. Si con ella el archivo pasa del límite de la página del integrador, va sin ella y el resultado del pegado lo dice.
+- Fuente: mejora 6, aprobada por Juan el 2026-12-31. El texto nuevo del prompt lo aprueba Juan antes de fusionar.
+- Prueba: automática — crates/nucleo/src/revision_pares.rs (la_lista_de_fuentes_junta_la_misma_pagina_y_separa_las_distintas, la_lista_de_fuentes_no_delata_a_nadie) ; crates/nucleo/src/puerta.rs (el_archivo_del_integrador_trae_las_fuentes_de_cada_respuesta)
+- Plataforma: ambas
 
 ## Invariantes
 

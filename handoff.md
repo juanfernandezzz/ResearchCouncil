@@ -42,3 +42,22 @@ Escrito al cerrar la parte A del lote 4, el 2026-12-28. Cada hecho trae el coman
 - Publicar: usa el `scripts/publicar.ps1` de este PR, no una copia anterior. Desde esta versión la app no se actualiza a un Release sin `sha256.txt`. La que está instalada hoy no la mira y se actualiza como siempre.
 - En el PC, con un perfil de prueba: Ajustes, «Respaldar investigaciones», elegir una carpeta y cancelar. Ninguna prueba recorre el selector de Windows.
 - Restaurar un respaldo no tiene botón: con la app cerrada, se copian sus carpetas a la carpeta de datos.
+
+# Lote 6 · la base de los flujos (2026-12-31)
+
+- Rama `claude/project-thread-3j6wh6`, con PART-081, 082 y 083. No se fusiona antes que los PR 6 y 7. Después se pone al día con main; el PR 8 toca puerta.rs, ajustes.rs, interfaz.rs y pruebaronda.rs en otras partes.
+- El consejo de una ronda está en su hecho `ronda`, más sus `reemplazo` en orden; sin esos campos, en Ajustes. La Puerta es la dueña y la interfaz se lo pide con `consejo()` y `usar_consejo()`. No leer seleccion-proveedores.json para saber quién trabaja en una ronda abierta. ADR-0016.
+- `Ronda.roles` de la interfaz es un RefCell: cambia con un reemplazo. `Ronda` se arma de nuevo, sobre el mismo núcleo, cuando se aplica otro consejo: después de un `await`, `es_la_ronda` dice si la que se tenía sigue en la ventana.
+- Un investigador puede tener además un puesto: la lista tiene dos filas con el mismo id y muestra una.
+- Sigue la parte 2: la pantalla de inicio (propuestas/flujos-de-trabajo.md, sección 10, en los archivos del proyecto). Ahí se decide qué se ve al abrir la app después de una ronda con su informe: hoy se sigue mostrando esa ronda.
+- Falta probar un reemplazo con las páginas reales.
+
+# Lote 7 · mejoras 1, 3, 4, 6, 7 y 8 (2026-12-31)
+
+- PART-090 a 093, sobre `4334b11` (PR 9). Juan eligió sumarlo al PR 8 (2027-01-01), que trae también la base del PR 9: entran antes los PR 6, 7 y 9.
+- El prompt del integrador cambió en su propio commit y en el de las correcciones: Juan aprueba el texto antes de fusionar. Está completo en el lote 7.
+- `aviso-captura` lleva la etapa en que se guardó la respuesta, no la que se ve. Con otra etapa, la recaptura limpia no quita el aviso del informe.
+- `mostrar_rol` espera si la página de ese puesto se está abriendo (`Ronda.abriendo`): navegar antes corta la primera carga y deja un falso «no se pudo abrir».
+- El pegado sigue de a uno con el panel al frente; solo las conversaciones nuevas se abren a la vez.
+- Falta en el CI: pruebaronda, pruebainterfaz, las pruebas de `instancia.rs` y el tiempo contra la versión anterior.
+- Falta en el PC: tiempo y memoria con páginas reales, abrir la app dos veces, y qué proveedores dejan saber que la página sigue escribiendo.

@@ -5,7 +5,7 @@
 use chatcog::Text;
 use chatcog::json::{self, Value};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const VERSION_ESQUEMA: i64 = 1;
@@ -98,6 +98,13 @@ const TIPOS: &[(&str, &[Campo])] = &[
             c("prompt", Text),
             c("enviadaEn", Text),
             c("semilla", Text),
+            // RON-021 (PART-081): el consejo de la ronda; una anterior no los trae y es Investigación completa.
+            omitible("flujo", Text),
+            omitible("etapas", ListaTexto),
+            omitible("investigadores", ListaTexto),
+            omitible("integrador", Text),
+            omitible("verificadores", ListaTexto),
+            omitible("redactor", Text),
         ],
     ),
     (
@@ -349,6 +356,31 @@ const TIPOS: &[(&str, &[Campo])] = &[
             c("retiradoEn", Text),
         ],
     ),
+    // REG-018 (PART-081): la ronda terminó con su informe, o la persona la abandonó.
+    (
+        "cierre",
+        &[
+            c("esquema", Esquema),
+            c("id", Text),
+            c("rondaId", Text),
+            c("motivo", Text),
+            c("cerradaEn", Text),
+        ],
+    ),
+    // RON-022 (PART-082): quién deja un puesto y quién lo toma; sin «entra», la ronda sigue sin ese verificador.
+    (
+        "reemplazo",
+        &[
+            c("esquema", Esquema),
+            c("id", Text),
+            c("rondaId", Text),
+            c("puesto", Text),
+            c("sale", Text),
+            omitible("entra", Text),
+            omitible("motivo", Text),
+            c("reemplazadoEn", Text),
+        ],
+    ),
     // PART-033 (D52.3, B2): lo que la captura vio y la persona debe saber: más de un mensaje suyo en la
     // conversación o un enlace de descarga en la respuesta.
     (
@@ -363,6 +395,8 @@ const TIPOS: &[(&str, &[Campo])] = &[
             c("enlaceDescarga", Bool),
             // PART-051: el aviso de éxito o parcial de los archivos de la respuesta.
             omitible("archivos", Text),
+            // CAP-020: solo cuando la página seguía escribiendo.
+            omitible("escribiendo", BoolNulo),
             c("avisadoEn", Text),
         ],
     ),
@@ -642,6 +676,15 @@ pub fn leer_archivo(carpeta: &Path, conversacion_id: &str) -> io::Result<Registr
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(RegistroLeido::default()),
         Err(e) => Err(e),
     }
+}
+
+/// El primer hecho de un registro, sin leer el resto; None si la primera línea no es un hecho.
+pub fn primer_hecho(carpeta: &Path, conversacion_id: &str) -> Option<Hecho> {
+    let mut linea = Vec::new();
+    BufReader::new(File::open(ruta_valida(carpeta, conversacion_id).ok()?).ok()?)
+        .read_until(b'\n', &mut linea)
+        .ok()?;
+    leer(&String::from_utf8_lossy(&linea)).hechos.pop()
 }
 
 /// El único modo de abrir un registro para escribir: solo agregar al final. En Windows este handle

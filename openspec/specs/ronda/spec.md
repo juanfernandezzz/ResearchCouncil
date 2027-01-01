@@ -120,8 +120,8 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Plataforma: ambas
 
 ### RON-017 · Diálogo para abandonar la ronda
-- Qué hace: «Abandonar la ronda» abre el diálogo con ese título, el texto «La ronda queda en el registro tal como está y vuelves a la etapa Pregunta. Si cierras la app antes de pegar la pregunta nueva, al abrirla vuelve esta ronda.» y el botón «Abandonar la ronda»; al aceptar, abandona, olvida las navegaciones guardadas al capturar y dice «Ronda abandonada. Escribe la pregunta nueva.».
-- Condición y resultado observable: tras aceptar, el paso es «Pegar la pregunta en los paneles» y el archivo del registro tiene las mismas líneas.
+- Qué hace: «Abandonar la ronda» abre el diálogo con ese título, el texto «La ronda queda en el registro y en el Historial, y vuelves a la etapa Pregunta. No se puede retomar.» y el botón «Abandonar la ronda»; al aceptar, abandona (REG-016), aplica el consejo de Ajustes (RON-021), olvida las navegaciones guardadas al capturar y dice «Ronda abandonada. Escribe la pregunta nueva.».
+- Condición y resultado observable: tras aceptar, el paso es «Pegar la pregunta en los paneles» y el archivo del registro tiene una línea más, la del cierre.
 - Fuente: unity/Assets/Interfaz/PantallaRonda.cs:810-821 ; unity/Assets/Interfaz/PantallaRonda.cs:1390-1391
 - Prueba: vector — unity/Assets/Interfaz/PruebaRonda.cs:253-260 («abandonar la ronda»)
 - Plataforma: ambas
@@ -149,8 +149,22 @@ Propósito: decidir qué proveedores investigan y cuáles cumplen los roles, y g
 - Prueba: automática — nucleo y pruebaronda.
 - Plataforma: ambas
 
-### INV-RON-001 · Un rol nunca investiga
-- Qué nunca pasa: el integrador, un verificador o el redactor aparecen en el pool de investigadores.
+### RON-021 · Cada ronda con su consejo (PART-081)
+- Qué hace: la ronda guarda al abrirse su flujo, sus etapas, sus investigadores y quién ocupa cada puesto, y sigue con ellos aunque cambien los Ajustes o se reabra la app. El consejo de Ajustes se aplica sin reabrir la app: al volver a la Ronda si no hay ninguna abierta, o al abandonarla. «Ronda nueva con las respuestas copiadas» conserva el consejo de la ronda que copia. Una ronda anterior a esta parte no trae esos campos: es Investigación completa y sigue con el consejo de Ajustes, como antes.
+- Condición y resultado observable: con una ronda abierta, guardar otro consejo no cambia sus paneles; al abandonarla, los paneles son los del consejo nuevo.
+- Fuente: ADR-0016
+- Prueba: automática — nucleo (la_ronda_abierta_sigue_con_su_consejo_aunque_cambie_ajustes, una_ronda_de_la_0_3_5_se_restaura_igual) y pruebaronda
+- Plataforma: ambas
+
+### RON-022 · Reemplazar en un puesto (PART-082)
+- Qué hace: «Ronda…» → «Reemplazar a quien falla en un puesto…» cambia al integrador, a un verificador o al redactor mientras ese puesto no tenga su respuesta capturada, o sigue sin un verificador si queda otro. Escribe un hecho `reemplazo` con la ronda, el puesto, quién sale, quién entra, el motivo si la app lo vio y la hora. Quien sale deja solo ese puesto; quien entra conserva su respuesta y su P. Puede entrar cualquiera que no haya quedado fuera de la ronda, con tres límites que salen de los datos: nadie con tope de caracteres por mensaje, nadie que no reciba archivos para integrar o redactar, y nadie con tope de tamaño de archivo para redactar. Quien verifica no integra ni redacta. El prompt del puesto queda por pegar; al verificador que ya lo tenía, según el registro, no se le vuelve a pegar, tampoco con la app reabierta.
+- Condición y resultado observable: con un verificador capturado y el otro caído, entra un tercero, se pega solo en él y, capturado, la ronda pasa a la redacción. El informe lo dice al final de «Condiciones de la ronda» (INF-017).
+- Fuente: mejora 2, aprobada por Juan el 2026-12-31 ; ADR-0016
+- Prueba: automática — nucleo (reemplazar_al_integrador…, reemplazar_a_un_verificador…, quien_puede_entrar_en_cada_puesto) y pruebaronda
+- Plataforma: ambas
+
+### INV-RON-001 · En Ajustes, un rol nunca investiga
+- Qué nunca pasa: el integrador, un verificador o el redactor de Ajustes aparecen en el pool de investigadores. Dentro de una ronda, un investigador puede tomar un puesto que quedó vacante (RON-022).
 - Fuente: motor/Runtime/Roles.cs:146-147
 - Prueba: vector — motor/Tests/RondaPruebas.cs:166 (ElPoolSonTodosMenosLosRoles)
 

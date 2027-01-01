@@ -15,16 +15,16 @@ Propósito: elegir el consejo y sus roles, entrar a las cuentas, ajustar tema y 
 
 ### AJU-002 · Guardar la selección
 - Qué hace: valida con las reglas de roles; si pasan, escribe `seleccion-proveedores.json` en UTF-8 sin BOM con `guardadoEn` en UTC; si no se puede escribir, «No se pudo guardar en la carpeta de datos: {error}».
-- Condición y resultado observable: en el primer arranque, «Guardado.» y pasa a «Paso 2 de 2: tus cuentas»; después, «Guardado. Se aplica la próxima vez que abras ResearchCouncil.».
+- Condición y resultado observable: en el primer arranque, «Guardado.» y pasa a «Paso 2 de 2: tus cuentas»; después, «Guardado. Se aplica desde la próxima ronda.».
 - Fuente: unity/Assets/Interfaz/Configuracion.cs:133-161
 - Prueba: vector — motor/Tests/RondaPruebas.cs:147 (LaSeleccionSeEscribeConElFormatoDeTypeScript)
 - Plataforma: ambas
 
-### AJU-003 · Los cambios se aplican al reabrir
-- Qué hace: fuera del primer arranque, el consejo y los roles guardados se aplican la próxima vez que se abre la app; la pantalla lo avisa con «Los cambios se aplican la próxima vez que abras ResearchCouncil.».
-- Condición y resultado observable: cambiar el integrador y guardar no cambia la lista de roles de la Ronda abierta.
+### AJU-003 · Los cambios se aplican desde la próxima ronda (PART-081)
+- Qué hace: fuera del primer arranque, el consejo y los roles guardados se aplican desde la próxima ronda, sin reabrir la app (RON-021); la pantalla lo avisa con «Los cambios se aplican desde la próxima ronda. Una ronda abierta sigue con su consejo.». La apariencia se sigue aplicando al reabrir.
+- Condición y resultado observable: cambiar el integrador y guardar no cambia la lista de roles de una ronda abierta; al abandonarla, sí.
 - Fuente: unity/Assets/Interfaz/Resources/Interfaz/Configuracion.uxml:27 ; unity/Assets/Interfaz/Configuracion.cs:120-121
-- Prueba: manual — 1. Con un perfil de prueba, cambiar el integrador en Ajustes y Guardar. 2. Ir a Ronda y comprobar que no cambió. 3. Reabrir la app y comprobar el cambio.
+- Prueba: automática — pruebainterfaz («con una ronda abierta, el consejo guardado no la cambia») y pruebaronda («el consejo guardado se aplica al abandonar la ronda, sin reabrir la app»)
 - Plataforma: ambas
 
 ### AJU-004 · Guía de dos pasos
@@ -87,7 +87,7 @@ Propósito: elegir el consejo y sus roles, entrar a las cuentas, ajustar tema y 
 ## Invariantes
 
 ### AJU-011 · Verificador 3 en Ajustes
-- Qué hace: Ajustes muestra cinco roles; el cuarto es «Verificador 3: revisa las mismas fuentes por separado; es opcional», con «Ninguno» primero y luego los operadores, Perplexity elegido por defecto. El cambio se aplica al reabrir, como AJU-003 (PART-056).
+- Qué hace: Ajustes muestra cinco roles; el cuarto es «Verificador 3: revisa las mismas fuentes por separado; es opcional», con «Ninguno» primero y luego los operadores, Perplexity elegido por defecto. El cambio se aplica desde la próxima ronda (AJU-003), como AJU-003 (PART-056).
 - Condición y resultado observable: elegir «Ninguno» y guardar escribe `"verificador3": ""`.
 - Fuente: crates/nucleo/src/ajustes.rs (ETIQUETAS_DE_ROL) ; crates/app/src/ventana.rs ; crates/app/src/interfaz.rs (guardar)
 - Prueba: pruebainterfaz «el verificador 3: «Ninguno», los operadores y Perplexity por defecto» ; pruebaronda «con «Ninguno», la ronda nueva tiene dos verificadores»

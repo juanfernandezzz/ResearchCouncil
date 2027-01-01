@@ -163,9 +163,15 @@ async fn con_el_boton(i: &Interfaz, etapa: &str, si: bool) -> (bool, String) {
         && texto.contains(". La app pulsa enviar solo donde el texto sigue tal como lo pegó.\n\n")
         && texto.ends_with("¿Está activado lo necesario en cada panel?")
         && ui.get_dialogo_aceptar_texto() == "Sí, enviar"
-        && ui.get_dialogo_cancelar_texto() == "No, todavía no";
+        && ui.get_dialogo_cancelar_texto() == "No, todavía no"
+        // INF-020: la casilla de la búsqueda, solo donde la etapa la pide, y siempre sin marcar al abrir.
+        && ui.get_dialogo_casilla_texto().is_empty()
+            == ["integracion", "redaccion"].contains(&etapa)
+        && !ui.get_dialogo_casilla();
     let visto = format!("«{}» «{texto}»", ui.get_dialogo_titulo());
     if si {
+        // Se marca en una sola etapa: el registro distingue lo declarado de lo que no se dijo.
+        ui.set_dialogo_casilla(etapa == "revision-pares");
         ui.invoke_dialogo_aceptar();
     } else {
         ui.invoke_dialogo_cancelar();
@@ -484,6 +490,11 @@ pub async fn correr(i: Rc<Interfaz>, salida: &Path) -> i32 {
     if listo_para(&mut a, &i, "seguir sin un investigador").await {
         let r = seguir_sin_un_investigador(&mut a, &i).await;
         a.grupo("seguir sin un investigador", r);
+    }
+    marca("reemplazar en un puesto");
+    if listo_para(&mut a, &i, "reemplazar en un puesto").await {
+        let r = reemplazar_en_un_puesto(&mut a, &i).await;
+        a.grupo("reemplazar en un puesto", r);
     }
     marca("límite de una página");
     if listo_para(&mut a, &i, "límite de caracteres de una página").await {
@@ -1358,6 +1369,32 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "recapturar antes de la revisión de pares busca los archivos",
         &format!("de la respuesta nueva {suyos:?}; avisos {avisos_antes} → {avisos}"),
     );
+    // CAP-020: con la investigación ya cerrada, el aviso sigue siendo de ella, y la recaptura limpia lo quita del informe.
+    let ultimo_aviso = |h: &[Hecho]| {
+        de_tipo(h, "aviso-captura").last().map(|x| {
+            (
+                texto_de(x, "etapa"),
+                x.valor("escribiendo") == &Value::Bool(true),
+            )
+        })
+    };
+    en(i, "claude", "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()").await?;
+    i.capturar(vec!["claude".into()]).await;
+    let a_medias = ultimo_aviso(&hechos(i).await);
+    en(
+        i,
+        "claude",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    i.capturar(vec!["claude".into()]).await;
+    let limpia = ultimo_aviso(&hechos(i).await);
+    let suya = Some("investigacion".to_string());
+    a.anotar(
+        a_medias == Some((suya.clone(), true)) && limpia == Some((suya, false)),
+        "el aviso de una recaptura es de la etapa de su respuesta",
+        &format!("a medias {a_medias:?}; limpia {limpia:?}"),
+    );
     revision_pares(a, i, salida).await?;
 
     // PRU-016. Un diálogo cancelado no deja su acción: un «Aceptar» después no abandona nada.
@@ -1373,16 +1410,23 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         &format!("la ronda sigue abierta: {sigue}"),
     );
 
-    // Abandonar la ronda (D13): vuelve a Pregunta sin escribir nada.
+    // Abandonar la ronda (D13): vuelve a Pregunta y lo anota en una línea (REG-018).
     let lineas_antes = lineas_del_registro(i).await;
     i.dialogo_abandonar();
     ui.invoke_dialogo_aceptar();
     hasta(10, || paso() == "Pegar la pregunta en los paneles").await;
     let lineas_despues = lineas_del_registro(i).await;
+    let h = hechos(i).await;
+    let cierre = h.last().filter(|x| {
+        x.tipo() == "cierre"
+            && texto_de(x, "rondaId") == antes
+            && texto_de(x, "motivo").as_deref() == Some("abandonada")
+    });
     a.anotar(
         ronda_actual(i).await.is_none()
             && paso() == "Pegar la pregunta en los paneles"
-            && lineas_despues == lineas_antes,
+            && cierre.is_some()
+            && lineas_despues == lineas_antes + 1,
         "abandonar la ronda",
         &format!(
             "\"{}\"; líneas del registro {lineas_antes} → {lineas_despues}",
@@ -1520,6 +1564,52 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
                 ],
         "avisos al capturar",
         &format!("\"{dicho}\"; hechos {avisos:?}"),
+    );
+
+    // CAP-020: capturar con la página escribiendo lo dice, lo anota y lo deja en la cabecera; recapturar lo quita.
+    en(
+        i,
+        "claude",
+        "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()",
+    )
+    .await?;
+    let visible = i
+        .ronda
+        .borrow()
+        .as_ref()
+        .and_then(|r| r.visible.borrow().clone());
+    i.seleccionar("claude");
+    i.capturar(vec!["claude".into()]).await;
+    let a_medias = resultado();
+    let en_cabecera = || {
+        ui.get_cabecera_problema()
+            .starts_with("Se capturó mientras la página seguía escribiendo")
+    };
+    let avisa = hasta(10, en_cabecera).await;
+    let h = hechos(i).await;
+    let anotado = de_tipo(&h, "aviso-captura")
+        .last()
+        .is_some_and(|x| x.valor("escribiendo") == &Value::Bool(true));
+    en(
+        i,
+        "claude",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    i.capturar(vec!["claude".into()]).await;
+    let limpia = resultado();
+    let se_quita = hasta(10, || !en_cabecera()).await;
+    if let Some(v) = visible {
+        i.seleccionar(&v);
+    }
+    a.anotar(
+        a_medias.contains("La página de Claude seguía escribiendo cuando se capturó.")
+            && avisa
+            && anotado
+            && !limpia.contains("seguía escribiendo")
+            && se_quita,
+        "capturar a medio escribir se avisa hasta recapturar",
+        &format!("\"{a_medias}\"; cabecera {avisa}; hecho {anotado}; después \"{limpia}\", cabecera limpia {se_quita}"),
     );
 
     // PART-036 (A2): un panel cuya página no responde a la sonda no traba la captura. La página de muse se queda
@@ -1784,6 +1874,15 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         ),
     );
 
+    // ARR-014: otra app abierta con esta carpeta encuentra esta ventana; con otra carpeta, ninguna.
+    let mia = crate::instancia::ventana_de(&i.datos);
+    let ajena = crate::instancia::ventana_de(&std::env::temp_dir());
+    a.anotar(
+        mia.is_some() && mia == lector::hwnd_de(ui.window()) && ajena.is_none(),
+        "la ventana se encuentra por su carpeta de datos",
+        &format!("esta {mia:?}; con otra carpeta {ajena:?}"),
+    );
+
     // ESC-008: el aviso; pegar en los siete, de a uno y con el panel al frente.
     ui.invoke_paso();
     hasta(5, || ui.get_capa_abierta()).await;
@@ -1800,7 +1899,27 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
         ),
     );
     ui.invoke_dialogo_aceptar();
-    hasta(240, || resultado().starts_with("Revisión de pares pegada")).await;
+    // ESC-021: las siete páginas empiezan a abrir su conversación nueva sin esperar a que se pegue en las anteriores.
+    let t_pegar = Instant::now();
+    let terminado = || resultado().starts_with("Revisión de pares pegada");
+    let empezaron = || {
+        POOL.iter()
+            .zip(&nav_antes)
+            .filter(|(id, antes)| i.panel_de(id).map_or(0, |p| p.navigations()) > **antes)
+            .count()
+    };
+    hasta(240, || empezaron() == POOL.len() || terminado()).await;
+    let (al_empezar, en) = (resultado(), t_pegar.elapsed().as_millis());
+    hasta(240, terminado).await;
+    a.anotar(
+        empezaron() == POOL.len() && al_empezar.starts_with("Pegando la revisión de pares: 1 de 7"),
+        "las conversaciones nuevas se abren a la vez",
+        &format!(
+            "las {} empezaron a los {en} ms, con «{al_empezar}»; todo pegado en {} ms",
+            empezaron(),
+            t_pegar.elapsed().as_millis()
+        ),
+    );
     // PART-058 (AC5): los P los baraja la ronda; el sello dice el de cada uno.
     let cods = codigos(i).await;
     let zip = format!(
@@ -2036,6 +2155,28 @@ async fn revision_pares(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Re
             "{visto}; «{}»; compositores vacíos {vacios}; envío de 7 en {ms} ms",
             resultado()
         ),
+    );
+    let h = hechos(i).await;
+    let mut declarados: Vec<(String, String)> = de_la_ronda(&h, "condicion-herramientas", &ronda)
+        .into_iter()
+        .filter(|x| x.valor("busquedaWebActivada") == &Value::Bool(true))
+        .map(|x| {
+            (
+                texto_de(x, "etapa").unwrap_or_default(),
+                texto_de(x, "proveedorId").unwrap_or_default(),
+            )
+        })
+        .collect();
+    declarados.sort();
+    let mut esperados: Vec<(String, String)> = POOL
+        .iter()
+        .map(|id| ("revision-pares".to_string(), id.to_string()))
+        .collect();
+    esperados.sort();
+    a.anotar(
+        declarados == esperados,
+        "la búsqueda web marcada al enviar queda en el registro, y la no marcada no",
+        &format!("{declarados:?}"),
     );
     // PART-027 (D6): el control de lectura del investigador, en vivo. Tres investigadores devuelven la primera línea
     // ARCHIVO con las marcas correctas, con otras y sin la línea; cada uno se captura solo y su cabecera
@@ -2389,6 +2530,26 @@ async fn roles(
             estado_en_la_lista(i, "deepseek")
         ),
     );
+    // ESC-021: quien necesita la página de un puesto que todavía se abre la espera, sin crear otra ni cortar su carga.
+    {
+        let r = i.ronda.borrow().clone().ok_or("sin ronda")?;
+        r.web.close("deepseek");
+        let antes = i.paginas_de_rol_creadas.get();
+        let (x, de_fondo) = (i.clone(), r.clone());
+        slint::spawn_local(async move {
+            x.mostrar_rol(&de_fondo, "deepseek", false).await;
+        })
+        .map_err(|e| e.to_string())?;
+        hasta(30, || r.abriendo.borrow().contains("deepseek")).await;
+        let abierta = i.mostrar_rol(&r, "deepseek", false).await;
+        let creadas = i.paginas_de_rol_creadas.get() - antes;
+        let falla = r.falla_al_abrir.borrow().get("deepseek").cloned();
+        a.anotar(
+            abierta && creadas == 1 && falla.is_none() && r.abriendo.borrow().is_empty(),
+            "la página de un puesto que se está abriendo se espera",
+            &format!("abierta {abierta}; creadas {creadas}; falla {falla:?}"),
+        );
+    }
     ui.invoke_paso();
     hasta(90, pegado).await;
     let prompt_integrador = armado(i, "integracion").await;
@@ -2503,6 +2664,43 @@ async fn roles(
             && resultado().starts_with("DeepSeek: integrador recapturado"),
         "recapturar el integrador",
         &format!("«{}»; {} informes", resultado(), informes.len()),
+    );
+    // CAP-020: recapturar desde «Ronda…» también avisa, dice desde dónde repetir y quita el aviso.
+    let en_cabecera = || {
+        ui.get_cabecera_problema()
+            .contains("«Ronda… → Recapturar el informe del integrador»")
+    };
+    en(i, "deepseek", "(() => { const d = document.createElement('button'); d.id = 'detener'; document.body.append(d); return 'ok'; })()").await?;
+    renglon(i, "ronda", "Recapturar el informe del integrador", true);
+    let dicho = hasta(60, || {
+        resultado().contains("La página de DeepSeek seguía escribiendo") && !ui.get_ocupado()
+    })
+    .await;
+    let avisa = hasta(10, en_cabecera).await;
+    en(
+        i,
+        "deepseek",
+        "document.getElementById('detener').remove(); 'ok'",
+    )
+    .await?;
+    renglon(i, "ronda", "Recapturar el informe del integrador", true);
+    let limpia = hasta(60, || {
+        resultado().starts_with("DeepSeek: integrador recapturado")
+            && !resultado().contains("seguía escribiendo")
+            && !ui.get_ocupado()
+    })
+    .await;
+    let se_quita = hasta(10, || !en_cabecera()).await;
+    let h = hechos(i).await;
+    let ultimo = de_la_ronda(&h, "aviso-captura", ronda).into_iter().last();
+    let anotado = ultimo.is_some_and(|x| {
+        texto_de(x, "etapa").as_deref() == Some("integracion")
+            && x.valor("escribiendo") != &Value::Bool(true)
+    });
+    a.anotar(
+        dicho && avisa && limpia && se_quita && anotado,
+        "recapturar el integrador a medio escribir se avisa hasta recapturar",
+        &format!("resultado {dicho}; cabecera {avisa}; después «{}», cabecera limpia {se_quita}, hecho {anotado}", resultado()),
     );
 
     // VER-002 (D62, PART-056): el mismo prompt, que cita lo que rescata el último informe, en los tres verificadores.
@@ -3099,8 +3297,8 @@ async fn roles(
     Ok(())
 }
 
-/// Una ronda nueva con esos investigadores y dos verificadores; dice si abrió sus paneles.
-async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+/// Guarda en Ajustes esos investigadores, con dos verificadores, y vuelve a la Ronda.
+async fn guardar_consejo(i: &Rc<Interfaz>, ids: &[&str]) {
     let ui = &i.ui;
     let idx = |id: &str| {
         i.ids_op
@@ -3114,8 +3312,17 @@ async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
     ui.set_idx_verificador2(idx("qwen"));
     ui.set_idx_verificador3(0);
     ui.set_idx_redactor(idx("deepseek"));
+    ui.invoke_ir("ajustes".into());
     ui.invoke_guardar();
-    ui.invoke_empezar();
+    ui.invoke_ir("ronda".into());
+    esperar(500).await;
+    hasta(30, || !ui.get_ocupado()).await;
+}
+
+/// Una ronda nueva con ese consejo, sin reabrir la app (RON-021); dice si abrió sus paneles.
+async fn empezar_sin_tercero(i: &Rc<Interfaz>, ids: &[&str]) -> bool {
+    let ui = &i.ui;
+    guardar_consejo(i, ids).await;
     if ronda_actual(i).await.is_some() {
         i.dialogo_abandonar();
         ui.invoke_dialogo_aceptar();
@@ -3225,7 +3432,30 @@ async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Resul
     let resultado = || ui.get_resultado().to_string();
     let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
     let tres = ["chatgpt", "gemini", "claude"];
-    let abiertos = empezar_sin_tercero(i, &["chatgpt", "gemini", "claude", "grok"]).await;
+    // RON-021: con una ronda abierta, guardar otro consejo no la cambia; al abandonarla se aplica, con el mismo núcleo y
+    // sin reabrir la app.
+    let vigente = || {
+        let r = i.ronda.borrow().clone();
+        r.map(|r| (Rc::as_ptr(&r.nucleo), r.investigadores.clone()))
+    };
+    let cuatro = ["chatgpt", "gemini", "claude", "grok"];
+    let abierta = ronda_actual(i).await.is_some();
+    let antes = vigente();
+    guardar_consejo(i, &cuatro).await;
+    let con_ronda = vigente();
+    let abiertos = empezar_sin_tercero(i, &cuatro).await;
+    let despues = vigente();
+    a.anotar(
+        abierta
+            && antes.is_some()
+            && con_ronda == antes
+            && despues == antes.as_ref().map(|(n, _)| (*n, cuatro.map(String::from).to_vec()))
+            && ui.get_titulo_investigadores() == "Investigación (4)",
+        "el consejo guardado se aplica al abandonar la ronda, sin reabrir la app",
+        &format!(
+            "ronda abierta {abierta}; antes {antes:?}; guardado con la ronda abierta {con_ronda:?}; después {despues:?}"
+        ),
+    );
     let motivo = motivo_en_ronda(i, t::RETIRO_MENU);
     a.anotar(
         abiertos && motivo.as_deref() == Some(t::RETIRO_SIN_RONDA),
@@ -3337,6 +3567,252 @@ async fn seguir_sin_un_investigador(a: &mut Anotador, i: &Rc<Interfaz>) -> Resul
     Ok(())
 }
 
+/// Elige ese puesto y después quién entra, con los dos diálogos; devuelve lo que ofreció cada uno y si quedó hecho.
+async fn reemplazar(
+    i: &Rc<Interfaz>,
+    puesto: &str,
+    entra: &str,
+) -> (Vec<String>, Vec<String>, bool) {
+    use nucleo::ronda as t;
+    let ui = &i.ui;
+    let opciones = || -> Vec<String> {
+        let o = ui.get_dialogo_opciones();
+        o.iter().map(|x| x.to_string()).collect()
+    };
+    let abrio = |titulo: &str| {
+        ui.get_capa_abierta()
+            && !ui.get_ocupado()
+            && ui.get_dialogo_titulo().starts_with(titulo)
+            && ui.get_dialogo_opciones().row_count() > 0
+    };
+    if renglon(i, "ronda", t::REEMPLAZO_MENU, true) != Some(true)
+        || !hasta(10, || abrio(t::DIALOGO_REEMPLAZO_TITULO)).await
+    {
+        return Default::default();
+    }
+    let puestos = opciones();
+    ui.set_dialogo_campo(puesto.into());
+    ui.invoke_dialogo_aceptar();
+    if !hasta(10, || abrio("Reemplazar a ")).await {
+        return (puestos, Vec::new(), false);
+    }
+    let quienes = opciones();
+    ui.set_dialogo_campo(entra.into());
+    ui.invoke_dialogo_aceptar();
+    let hecho = hasta(60, || {
+        ui.get_resultado()
+            .ends_with("El cambio queda en el registro.")
+            && !ui.get_ocupado()
+    })
+    .await;
+    (puestos, quienes, hecho)
+}
+
+/// RON-022 (PART-082): cae el integrador y entra uno que también investigó; cae un verificador con el otro ya
+/// capturado y entra otro. La ronda sigue sin empezar de nuevo y la verificación que ya estaba queda intacta.
+async fn reemplazar_en_un_puesto(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
+    use nucleo::ronda as t;
+    let ui = &i.ui;
+    let paso = || ui.get_paso_texto().to_string();
+    let resultado = || ui.get_resultado().to_string();
+    let titulo = || ui.get_barra_titulo().to_string();
+    let habilitado = || ui.get_paso_habilitado() && !ui.get_ocupado();
+    let pegado = || {
+        (resultado().starts_with("Prompt pegado") || resultado().starts_with("No se"))
+            && !ui.get_ocupado()
+    };
+    let al_frente = || {
+        let r = i.ronda.borrow().clone();
+        r.and_then(|r| r.visible.borrow().clone())
+            .unwrap_or_default()
+    };
+    let dos = ["chatgpt", "gemini"];
+    let abiertos = empezar_sin_tercero(i, &dos).await;
+    let motivo = motivo_en_ronda(i, t::REEMPLAZO_MENU);
+    a.anotar(
+        abiertos && motivo.as_deref() == Some(t::RETIRO_SIN_RONDA),
+        "sin una ronda abierta, no se puede reemplazar a nadie",
+        &format!("paneles {abiertos}; {motivo:?}"),
+    );
+    investigar_y_enviar_la_revision(i, LA_PREGUNTA, &dos, None).await?;
+    for id in dos {
+        let hallazgo = format!(
+            "CONVERGENCIA|ALCANCE|P1,P2|VERIFICADO|Las dos coinciden ({id}); fuente https://example.org/{id}."
+        );
+        responder(i, id, &hallazgo).await?;
+    }
+    hasta(30, || paso() == "Capturar todos (2)" && habilitado()).await;
+    ui.invoke_paso();
+    if espera_las_partes(ui, 10).await {
+        ui.invoke_dialogo_aceptar();
+    }
+
+    // El integrador, con el prompt ya pegado: entra ChatGPT, que también investigó.
+    hasta(90, || {
+        paso() == "Pegar el prompt del integrador" && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    hasta(90, pegado).await;
+    let espera = paso();
+    let antes = lineas_del_registro(i).await;
+    let (puestos, quienes, hecho) =
+        reemplazar(i, "DeepSeek, que integra", "Que entre ChatGPT").await;
+    let dicho = resultado();
+    hasta(30, || {
+        paso() == "Pegar el prompt del integrador" && habilitado()
+    })
+    .await;
+    let despues = lineas_del_registro(i).await;
+    a.anotar(
+        espera == "Capturar el informe del integrador"
+            && puestos
+                == [
+                    "DeepSeek, que integra",
+                    "GLM, que verifica",
+                    "Qwen, que verifica",
+                    "DeepSeek, que redacta",
+                ]
+            && !quienes.iter().any(|q| {
+                ["GLM", "Qwen", "Perplexity", "Consensus", "DeepSeek"]
+                    .iter()
+                    .any(|x| q.ends_with(x))
+            })
+            && hecho
+            && dicho
+                == "ChatGPT reemplaza a DeepSeek en la integración. El cambio queda en el registro."
+            && paso() == "Pegar el prompt del integrador"
+            && al_frente() == "chatgpt"
+            && i.panel_de("deepseek").is_some()
+            && despues == antes + 1,
+        "cae el integrador: entra otro y su prompt queda por pegar",
+        &format!(
+            "«{espera}» → «{}»; {puestos:?}; {quienes:?}; «{dicho}»; al frente {}; {antes} → {despues} líneas",
+            paso(),
+            al_frente()
+        ),
+    );
+    ui.invoke_paso();
+    hasta(90, pegado).await;
+    let en_chatgpt = resultado();
+    con_el_boton(i, "integracion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    responder_en_parrafos(
+        i,
+        "chatgpt",
+        &[
+            "TITULO: Informe con reemplazos",
+            "5. QUE CONVIENE RESCATAR",
+            "Lo firme está en [H1].",
+        ],
+    )
+    .await?;
+    hasta(30, || {
+        paso() == "Capturar el informe del integrador" && habilitado()
+    })
+    .await;
+    ui.invoke_paso();
+    hasta(60, || {
+        paso() == "Pegar el prompt del verificador" && habilitado()
+    })
+    .await;
+    a.anotar(
+        en_chatgpt.starts_with("Prompt pegado en ChatGPT.") && titulo() == "Verificación · 5 de 7",
+        "quien entró integra y la ronda pasa a la verificación",
+        &format!("«{en_chatgpt}»; «{}»", titulo()),
+    );
+
+    // Un verificador, con el otro ya capturado.
+    ui.invoke_paso();
+    hasta(120, pegado).await;
+    con_el_boton(i, "verificacion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    responder_en_parrafos(
+        i,
+        "glm",
+        &["Reviso.", "CONFIRMA|OFICIAL|H1|https://example.org/a|\"a\""],
+    )
+    .await?;
+    i.seleccionar("glm");
+    hasta(30, || {
+        ui.get_accion_texto().starts_with("Capturar este panel") && !ui.get_ocupado()
+    })
+    .await;
+    ui.invoke_accion_panel();
+    hasta(30, || {
+        estado_en_la_lista(i, "glm") == "Verifica · Capturado" && !ui.get_ocupado()
+    })
+    .await;
+    let (puestos, quienes, hecho) = reemplazar(i, "Qwen, que verifica", "Que entre Claude").await;
+    let dicho = resultado();
+    hasta(30, || {
+        paso() == "Pegar el prompt del verificador" && habilitado()
+    })
+    .await;
+    let (glm, claude) = (
+        estado_en_la_lista(i, "glm"),
+        estado_en_la_lista(i, "claude"),
+    );
+    a.anotar(
+        puestos == ["Qwen, que verifica", "DeepSeek, que redacta"]
+            && quienes.last().map(String::as_str) == Some("Seguir sin Qwen")
+            && !quienes.iter().any(|q| q == "Que entre ChatGPT")
+            && hecho
+            && dicho == "Claude reemplaza a Qwen en la verificación. El cambio queda en el registro."
+            && glm == "Verifica · Capturado"
+            && claude.starts_with("Verifica · Por pegar")
+            && i.panel_de("qwen").is_none()
+            && al_frente() == "claude",
+        "cae un verificador: entra otro y el que ya estaba capturado queda igual",
+        &format!(
+            "{puestos:?}; {quienes:?}; «{dicho}»; GLM «{glm}»; Claude «{claude}»; Qwen abierto {}; al frente {}",
+            i.panel_de("qwen").is_some(),
+            al_frente()
+        ),
+    );
+    ui.invoke_paso();
+    hasta(90, pegado).await;
+    let en_claude = resultado();
+    con_el_boton(i, "verificacion", true).await;
+    hasta(30, || resultado().starts_with("Enviado")).await;
+    responder_en_parrafos(
+        i,
+        "claude",
+        &["Reviso.", "CONFIRMA|OFICIAL|H1|https://example.org/c|\"c\""],
+    )
+    .await?;
+    hasta(30, || paso() == "Capturar la verificación" && habilitado()).await;
+    ui.invoke_paso();
+    hasta(60, || titulo() == "Redacción · 6 de 7").await;
+    let ronda = ronda_actual(i).await.unwrap_or_default();
+    let h = hechos(i).await;
+    let de = |tipo: &str, campo: &str| -> Vec<String> {
+        de_la_ronda(&h, tipo, &ronda)
+            .iter()
+            .filter(|x| tipo != "pegado" || texto_de(x, "etapa").as_deref() == Some("verificacion"))
+            .filter_map(|x| texto_de(x, campo))
+            .collect()
+    };
+    let (verificaron, pegados, entraron) = (
+        de("salida-verificador", "verificadorId"),
+        de("pegado", "proveedorId"),
+        de("reemplazo", "entra"),
+    );
+    a.anotar(
+        en_claude == "Prompt pegado en Claude. Revísalo y envíalo."
+            && titulo() == "Redacción · 6 de 7"
+            && verificaron == ["glm", "claude"]
+            && pegados == ["glm", "qwen", "claude"]
+            && entraron == ["chatgpt", "claude"],
+        "con el reemplazo capturado la ronda pasa a la redacción, sin volver a pegar en el otro",
+        &format!(
+            "«{en_claude}»; «{}»; verificaron {verificaron:?}; pegados {pegados:?}; entraron {entraron:?}",
+            titulo()
+        ),
+    );
+    Ok(())
+}
+
 /// OPE-021 (PART-075, AC5): lo que pasa del límite de una página no se pega ahí: su panel dice por qué y los demás
 /// reciben lo suyo. Primero la revisión de pares, con una pregunta que sí cupo; después, una pregunta de 10.001.
 async fn limite_de_una_pagina(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), String> {
@@ -3439,7 +3915,7 @@ async fn ronda_sin_tercero(a: &mut Anotador, i: &Rc<Interfaz>) -> Result<(), Str
     let abiertos = empezar_sin_tercero(i, &dos).await;
     let guardado =
         std::fs::read_to_string(i.datos.join(nucleo::ronda::ARCHIVO_SELECCION)).unwrap_or_default();
-    let roles = i.ronda.borrow().as_ref().map(|r| r.roles.clone());
+    let roles = i.ronda.borrow().as_ref().map(|r| r.roles.borrow().clone());
     a.anotar(
         guardado.contains("\"verificador3\": \"\"")
             && abiertos

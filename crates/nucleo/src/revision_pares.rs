@@ -5,7 +5,7 @@
 use crate::datos;
 use crate::registro::es_blanco;
 use chatcog::{Text, only_adds_spaces};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 // D97 (PART-063 AC2): IndexOf ordinal desde `desde`, demostrado con Verus; parseos.rs usa el mismo.
 use verificado::buscar;
@@ -682,6 +682,113 @@ fn cuerpo_con_fuentes(texto: &[u16], urls: &[Text], d: &Delatores) -> Result<Vec
         ));
     }
     Ok(cuerpo)
+}
+
+/// INT-011: qué fuentes cita cada respuesta, para el integrador; lo cuenta la app, no un modelo. `citas`: cada P con sus
+/// enlaces, en orden de P. None si ninguna trae enlaces. Un enlace que delata al proveedor se tapa o no va.
+pub fn lista_de_fuentes(citas: &[(String, Vec<Text>)], d: &Delatores) -> Option<Text> {
+    struct Fuente<'a> {
+        clave: String,
+        visible: String,
+        quienes: Vec<&'a str>,
+    }
+    let mut fuentes: Vec<Fuente> = Vec::new();
+    let mut notas = Vec::new();
+    for (p, urls) in citas {
+        let mut ocultas = HashSet::new();
+        for url in urls {
+            let clave = clave_de_fuente(&url.to_string_lossy());
+            if let Some(f) = fuentes.iter_mut().find(|f| f.clave == clave) {
+                if !f.quienes.contains(&p.as_str()) {
+                    f.quienes.push(p);
+                }
+                continue;
+            }
+            let sin_fragmento: Vec<u16> = url
+                .to_utf16()
+                .into_iter()
+                .take_while(|&c| c != b'#' as u16)
+                .collect();
+            let mut limpia = limpiar_query(&sin_fragmento);
+            if cita_propia(&limpia, 0, d).is_some() {
+                limpia = tapar(&limpia, d).0;
+            }
+            if fugas(&limpia, d).is_empty() {
+                fuentes.push(Fuente {
+                    clave,
+                    visible: mostrar(&limpia),
+                    quienes: vec![p],
+                });
+            } else {
+                ocultas.insert(clave);
+            }
+        }
+        if urls.is_empty() {
+            notas.push(format!("{p}|sin enlaces"));
+        }
+        match ocultas.len() {
+            0 => {}
+            1 => notas.push(format!("{p} cita 1 enlace más que la app no muestra.")),
+            n => notas.push(format!("{p} cita {n} enlaces más que la app no muestra.")),
+        }
+    }
+    if citas.iter().all(|(_, u)| u.is_empty()) {
+        return None;
+    }
+    // Dos páginas distintas que al limpiar el enlace se ven iguales llevan un número: no son la misma fuente.
+    let mut vistas: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, f) in fuentes.iter().enumerate() {
+        vistas.entry(f.visible.clone()).or_default().push(i);
+    }
+    for iguales in vistas.into_values().filter(|v| v.len() > 1) {
+        for (n, i) in iguales.into_iter().enumerate() {
+            fuentes[i].visible.push_str(&format!(" ({})", n + 1));
+        }
+    }
+    fuentes.sort_by_key(|f| std::cmp::Reverse(f.quienes.len()));
+    let lineas: Vec<String> = std::iter::once(ENCABEZADO_FUENTES.to_string())
+        .chain(
+            fuentes
+                .iter()
+                .map(|f| format!("{}|{}", f.quienes.join(","), f.visible)),
+        )
+        .chain(notas)
+        .collect();
+    Some(lineas.join("\n").into())
+}
+
+/// La línea con que empieza la lista de fuentes; el prompt del integrador la nombra.
+pub const ENCABEZADO_FUENTES: &str = "FUENTES QUE CITA CADA RESPUESTA";
+
+/// Lo que agregan los buscadores y las redes para seguir un clic. No cambia la página. «ref» no está: en algunos sitios sí.
+const DE_RASTREO: [&str; 11] = [
+    "gclid", "gclsrc", "gbraid", "wbraid", "dclid", "srsltid", "fbclid", "msclkid", "yclid",
+    "mc_cid", "mc_eid",
+];
+
+/// Cuándo dos enlaces son la misma página: sin esquema, «www.», fragmento, barra final ni rastreo, y con el host en
+/// minúsculas. El resto de la query cuenta: en muchos sitios es lo único que distingue una página de otra.
+fn clave_de_fuente(url: &str) -> String {
+    let sin_fragmento = url.split('#').next().unwrap_or_default();
+    let resto = sin_fragmento
+        .split_once("://")
+        .map_or(sin_fragmento, |(_, r)| r);
+    let (ruta, query) = resto.split_once('?').unwrap_or((resto, ""));
+    let (host, camino) = ruta.split_once('/').unwrap_or((ruta, ""));
+    let host = host.to_lowercase();
+    let query: Vec<&str> = query
+        .split('&')
+        .filter(|x| {
+            let clave = x.split('=').next().unwrap_or_default().to_lowercase();
+            !clave.is_empty() && !clave.starts_with("utm_") && !DE_RASTREO.contains(&clave.as_str())
+        })
+        .collect();
+    format!(
+        "{}/{}?{}",
+        host.strip_prefix("www.").unwrap_or(&host),
+        camino.trim_end_matches('/'),
+        query.join("&")
+    )
 }
 
 // ------------------------------------------------------------------ marcas e integridad
@@ -2066,7 +2173,7 @@ mod pruebas {
     // ESC-011 (T22): el prompt de un rol se verifica solo por igualdad, con la misma normalización.
     #[test]
     fn prompts_el_de_un_rol_se_verifica_por_igualdad() {
-        let prompt = crate::prompts::armar_prompt_redactor(&t("¿La pregunta?"));
+        let prompt = crate::prompts::armar_prompt_redactor(&t("¿La pregunta?"), 7);
         let duro = reemplazar(&reemplazar(&prompt, "\n", "\r\n"), " ", "\u{A0}");
         assert_eq!(verificar_igualdad(&prompt, &duro), None);
         let (l, n) = (lineas(&prompt), unidades(&prompt));
@@ -2143,5 +2250,77 @@ mod pruebas {
         let d = Delatores::con(&["", "X"], &["x"], &["", "www."]);
         assert_eq!(d.terminos(), ["X"]);
         assert!(d.dominios.is_empty());
+    }
+
+    /// INT-011: la misma página citada por dos respuestas es una línea con las dos P, y va primero; dos páginas que solo
+    /// difieren en la query son dos, aunque al limpiar el enlace se vean iguales.
+    #[test]
+    fn la_lista_de_fuentes_junta_la_misma_pagina_y_separa_las_distintas() {
+        let d = Delatores::de_la_ronda(&datos::SPECS_JSON, &["chatgpt", "gemini", "claude"]);
+        let c = |p: &str, v: &[&str]| (p.to_string(), v.iter().map(|x| (*x).into()).collect());
+        let lista = lista_de_fuentes(
+            &[
+                c(
+                    "P1",
+                    &[
+                        "https://solo.org/uno",
+                        "https://www.Ejemplo.org/a/?utm_source=chatgpt.com",
+                        "https://ejemplo.org/a",
+                    ],
+                ),
+                c(
+                    "P2",
+                    &[
+                        "https://youtube.com/watch?v=AAA",
+                        "http://ejemplo.org/a?srsltid=Af1&gclid=x#p2",
+                    ],
+                ),
+                c("P3", &[]),
+                c("P4", &["https://youtube.com/watch?v=BBB"]),
+            ],
+            &d,
+        )
+        .unwrap();
+        assert_eq!(
+            lista.to_string_lossy(),
+            [
+                "FUENTES QUE CITA CADA RESPUESTA",
+                "P1,P2|https://www.Ejemplo.org/a/",
+                "P1|https://solo.org/uno",
+                "P2|https://youtube.com/watch (1)",
+                "P4|https://youtube.com/watch (2)",
+                "P3|sin enlaces",
+            ]
+            .join("\n")
+        );
+        assert_eq!(lista_de_fuentes(&[c("P1", &[]), c("P2", &[])], &d), None);
+    }
+
+    /// INV: la lista nunca nombra a un proveedor: lo que lo delata se tapa o no va, y se dice cuántos faltan.
+    #[test]
+    fn la_lista_de_fuentes_no_delata_a_nadie() {
+        let d = Delatores::de_la_ronda(&datos::SPECS_JSON, &["chatgpt", "consensus"]);
+        let citas = [(
+            "P1".to_string(),
+            vec![
+                "https://chatgpt.com/share/abc".into(),
+                "https://ejemplo.org/x?model=chatgpt".into(),
+                "https://consensus.app/papers/algo/123/".into(),
+                "https://ejemplo.org/limpio".into(),
+            ],
+        )];
+        let lista = lista_de_fuentes(&citas, &d)
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase();
+        assert!(lista.contains("https://ejemplo.org/limpio"), "{lista}");
+        assert!(
+            !lista.contains("chatgpt") && !lista.contains("consensus.app"),
+            "{lista}"
+        );
+        assert!(
+            lista.contains("p1 cita 2 enlaces más que la app no muestra"),
+            "{lista}"
+        );
     }
 }

@@ -69,8 +69,8 @@ Propósito: guardar cada hecho de la investigación en un archivo JSONL por conv
 - Prueba: nueva — abrir una ronda con la Puerta y comprobar `EsPrueba=false` en el primer hecho.
 - Plataforma: ambas
 
-### REG-010 · Abrir ronda escribe semilla y proveedores cargados
-- Qué hace: abrir una ronda escribe el hecho Ronda con su semilla y un hecho de condición con los proveedores activos y el integrador.
+### REG-010 · Abrir ronda escribe semilla, consejo y proveedores cargados
+- Qué hace: abrir una ronda escribe el hecho Ronda con su semilla y su consejo (flujo, etapas, investigadores, integrador, verificadores y redactor; RON-021) y un hecho de condición con los proveedores activos y el integrador.
 - Condición y resultado observable: tras `AbrirRonda`, el registro tiene un hecho Ronda con semilla y un `CondicionProveedoresCargados`.
 - Fuente: motor/Runtime/Puerta.cs:311-320
 - Prueba: vector — motor/Tests/DominioPruebas.cs:79 (ElIntegradorYLosCargadosSonLosDeLaUltimaCondicion) ; motor/Tests/Referencias.g.cs:695 (Cargados)
@@ -98,24 +98,24 @@ Propósito: guardar cada hecho de la investigación en un archivo JSONL por conv
 - Plataforma: ambas
 
 ### REG-014 · Restaurar la ronda activa al abrir
-- Qué hace: al abrir la app se toma la conversación no de prueba más nueva por `CreadaEn` y su última ronda por `Indice`, sin escribir nada; un archivo ilegible se salta.
+- Qué hace: al abrir la app se toma la conversación no de prueba más nueva por `CreadaEn` y su última ronda por `Indice`, sin escribir nada; un archivo ilegible se salta. De cada conversación se lee la primera línea, y entera solo hasta la primera que tiene una ronda. Si esa ronda se abandonó, la app abre en la Pregunta y la ronda siguiente va en la misma conversación (PART-081).
 - Condición y resultado observable: con dos conversaciones, la pantalla vuelve a la última ronda de la más nueva.
 - Fuente: motor/Runtime/Puerta.cs:207-240
 - Prueba: vector — motor/Tests/PuertaPruebas.cs:605 (LaRondaActivaSeRestauraDelRegistro)
 - Plataforma: ambas
 
 ### REG-015 · Rondas anteriores, la más nueva primero
-- Qué hace: lista las rondas anteriores (D12) con su carpeta de informe, encontrada por la línea `Ronda: {id}` del informe, de la más nueva a la más vieja; un archivo ilegible no rompe la lista.
+- Qué hace: lista las rondas anteriores (D12) con su carpeta de informe, encontrada por la línea `Ronda: {id}` del informe, de la más nueva a la más vieja; un archivo ilegible no rompe la lista. La etapa de cada una se cuenta con sus propios investigadores: los que guardó; si no los guardó, los que recibieron la pregunta; si no, los de su sello; si no, los de Ajustes; menos quien salió de ella (PART-081).
 - Condición y resultado observable: el historial muestra primero la ronda más reciente y enlaza su informe si existe.
 - Fuente: motor/Runtime/Puerta.cs:246-270
 - Prueba: vector — motor/Tests/PuertaPruebas.cs:359 (LasRondasAnterioresSalenDelRegistroConSuInforme) ; motor/Tests/PuertaPruebas.cs:384 (UnArchivoIlegibleNoRompeElHistorial)
 - Plataforma: ambas
 
-### REG-016 · Abandonar una ronda no escribe
-- Qué hace: abandonar una ronda (D13) limpia el estado en memoria (ronda actual y prompts armados) y no agrega hechos.
-- Condición y resultado observable: tras abandonar, la pantalla vuelve a la pregunta y el archivo de la conversación queda igual.
-- Fuente: motor/Runtime/Puerta.cs:290-297
-- Prueba: vector — motor/Tests/PuertaPruebas.cs:573 (AbandonarLaRondaVuelveALaPreguntaSinTocarElRegistro)
+### REG-016 · Abandonar una ronda queda anotado (PART-081)
+- Qué hace: abandonar una ronda (D13) agrega un hecho `cierre` con el motivo «abandonada» y limpia el estado en memoria (ronda actual y prompts armados). Si no se puede escribir, la ronda no se abandona y se dice por qué.
+- Condición y resultado observable: tras abandonar, la pantalla vuelve a la pregunta y el archivo de la conversación tiene una línea más; al reabrir la app, esa ronda no vuelve y sigue en el Historial.
+- Fuente: motor/Runtime/Puerta.cs:290-297, que no escribía nada ; cambio aprobado por Juan el 2026-12-31 (ADR-0016)
+- Prueba: automática — nucleo (abandonar_la_ronda_vuelve_a_la_pregunta_y_queda_en_el_registro) y pruebaronda
 - Plataforma: ambas
 
 ### REG-017 · Ronda nueva con respuestas copiadas
@@ -123,6 +123,20 @@ Propósito: guardar cada hecho de la investigación en un archivo JSONL por conv
 - Condición y resultado observable: la ronda nueva tiene las mismas respuestas con `CopiadaDe` apuntando a la original; la original no cambia.
 - Fuente: motor/Runtime/Puerta.cs:742-771
 - Prueba: nueva — copiar una ronda con 7 respuestas y comprobar `CopiadaDe` y que las líneas previas del archivo quedan iguales.
+- Plataforma: ambas
+
+### REG-018 · Cierre de una ronda (PART-081)
+- Qué hace: el hecho `cierre` dice que una ronda terminó, con `rondaId`, `motivo` («informe» o «abandonada») y `cerradaEn`. El del informe se escribe una sola vez, al armarlo; si no se puede escribir, el informe queda armado y el mensaje lo dice.
+- Condición y resultado observable: armar dos veces el informe deja un solo `cierre`. Una ronda cerrada con su informe se sigue mostrando al reabrir la app.
+- Fuente: ADR-0016
+- Prueba: automática — nucleo (el_informe_cierra_la_ronda_una_sola_vez)
+- Plataforma: ambas
+
+### REG-019 · Un registro con líneas ilegibles se dice (PART-091)
+- Qué hace: al abrir la app y en «Condiciones de la ronda» dice cuántas líneas del registro no se pueden leer, cuál es la primera y en qué archivo están. Si la única es la última, dice que quedó a medio escribir. No cambia el archivo.
+- Condición y resultado observable: con un registro sano no dice nada.
+- Fuente: mejora 4, aprobada por Juan el 2026-12-31.
+- Prueba: automática — crates/nucleo/src/puerta.rs (una_linea_ilegible_del_registro_se_dice_en_la_app_y_en_el_informe)
 - Plataforma: ambas
 
 ## Invariantes

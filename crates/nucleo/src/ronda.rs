@@ -2,6 +2,7 @@
 //! RON-001 a RON-008, RON-012, RON-016, RON-017 e INV-RON-001 e INV-RON-002. La máquina de la ronda
 //! (captura, paso siguiente y estado de cada panel) vive en la Puerta.
 
+use crate::registro::Hecho;
 use chatcog::Text;
 use chatcog::json::{self, Value};
 
@@ -79,7 +80,7 @@ pub fn pegado_sin_anotar(fallos: &[(String, String)]) -> Option<String> {
     ))
 }
 pub const DIALOGO_ABANDONAR_TITULO: &str = "Abandonar la ronda";
-pub const DIALOGO_ABANDONAR_TEXTO: &str = "La ronda queda en el registro tal como está y vuelves a la etapa Pregunta. Si cierras la app antes de pegar la pregunta nueva, al abrirla vuelve esta ronda.";
+pub const DIALOGO_ABANDONAR_TEXTO: &str = "La ronda queda en el registro y en el Historial, y vuelves a la etapa Pregunta. No se puede retomar.";
 pub const DIALOGO_ABANDONAR_BOTON: &str = "Abandonar la ronda";
 pub const ABANDONADA: &str = "Ronda abandonada. Escribe la pregunta nueva.";
 
@@ -95,6 +96,59 @@ pub fn retiro_boton(id: &str) -> String {
 }
 pub fn retiro_hecho(id: &str) -> String {
     format!("La ronda sigue sin {}.", chatcog::specs::provider_name(id))
+}
+
+// RON-022 (PART-082): reemplazar a quien falla en un puesto, o seguir sin un verificador.
+pub const REEMPLAZO_MENU: &str = "Reemplazar a quien falla en un puesto…";
+pub const REEMPLAZO_NINGUNO: &str = "Todos los puestos de esta ronda ya tienen su respuesta.";
+pub const REEMPLAZO_NO_PUEDE: &str = "Ese proveedor no puede tomar ese puesto en esta ronda.";
+pub const DIALOGO_REEMPLAZO_TITULO: &str = "Reemplazar en un puesto";
+pub const DIALOGO_REEMPLAZO_TEXTO: &str =
+    "Elige el puesto. Solo aparecen los que todavía no tienen su respuesta capturada.";
+/// «{nombre}, que integra»: el botón de un puesto.
+pub fn puesto_boton(puesto: &str, id: &str) -> String {
+    let hace = match puesto {
+        "integrador" => "integra",
+        "redactor" => "redacta",
+        _ => "verifica",
+    };
+    format!("{}, que {hace}", chatcog::specs::provider_name(id))
+}
+/// El título y el texto de la ventana que pregunta quién toma el puesto de `sale`.
+pub fn dialogo_reemplazar(sale: &str) -> (String, String) {
+    let n = chatcog::specs::provider_name(sale);
+    (
+        format!("Reemplazar a {n}"),
+        format!(
+            "{n} deja solo ese puesto. Quien entra trabaja en una conversación nueva; si ya respondió la pregunta, puede reconocer su propia respuesta. No se puede deshacer en esta ronda, y el informe lo dice."
+        ),
+    )
+}
+pub fn entra_boton(id: &str) -> String {
+    format!("Que entre {}", chatcog::specs::provider_name(id))
+}
+/// La etapa en que trabaja un puesto, como se la nombra en una frase.
+pub fn etapa_del_puesto(puesto: &str) -> &'static str {
+    match puesto {
+        "integrador" => "integracion",
+        "redactor" => "redaccion",
+        _ => "verificacion",
+    }
+}
+pub fn etapa_en_frase(puesto: &str) -> &'static str {
+    match puesto {
+        "integrador" => "integración",
+        "redactor" => "redacción",
+        _ => "verificación",
+    }
+}
+pub fn reemplazo_hecho(puesto: &str, sale: &str, entra: Option<&str>) -> String {
+    let (n, etapa) = (chatcog::specs::provider_name, etapa_en_frase(puesto));
+    let que = match entra {
+        Some(e) => format!("{} reemplaza a {} en la {etapa}.", n(e), n(sale)),
+        None => format!("La ronda sigue sin {} en la {etapa}.", n(sale)),
+    };
+    format!("{que} El cambio queda en el registro.")
 }
 
 /// Quién integra, verifica (D62: dos; PART-056: más un tercero opcional) y redacta.
@@ -130,13 +184,29 @@ impl RolesElegidos {
         Self::new("kimi", "qwen", "deepseek", "glm").con_verificador3(VERIFICADOR3_POR_DEFECTO)
     }
 
-    /// Los verificadores, en orden: dos, o tres si hay un tercero.
+    /// Los verificadores, en orden: dos, o tres si hay un tercero; menos los que la ronda siguió sin ellos (RON-022).
     pub fn verificadores(&self) -> Vec<&str> {
-        let mut v = vec![self.verificador1.as_str(), self.verificador2.as_str()];
-        if !self.verificador3.is_empty() {
-            v.push(&self.verificador3);
+        [&self.verificador1, &self.verificador2, &self.verificador3]
+            .into_iter()
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+            .collect()
+    }
+
+    /// RON-022: `entra` toma el puesto de `sale`; vacío, la ronda sigue sin ese verificador.
+    pub fn reemplazar(&mut self, puesto: &str, sale: &str, entra: &str) {
+        let lugares = match puesto {
+            "integrador" => vec![&mut self.integrador],
+            "redactor" => vec![&mut self.redactor],
+            _ => vec![
+                &mut self.verificador1,
+                &mut self.verificador2,
+                &mut self.verificador3,
+            ],
+        };
+        if let Some(lugar) = lugares.into_iter().find(|l| *l == sale) {
+            *lugar = entra.into();
         }
-        v
     }
 
     /// RON-008: los que trabajan en esa etapa de rol; ninguno en las de los investigadores.
@@ -148,6 +218,38 @@ impl RolesElegidos {
             _ => Vec::new(),
         }
     }
+}
+
+/// RON-021: el flujo de siempre, y sus etapas en orden.
+pub const INVESTIGACION_COMPLETA: &str = "investigacion-completa";
+pub const ETAPAS_INVESTIGACION_COMPLETA: [&str; 5] = [
+    "investigacion",
+    "revision-pares",
+    "integracion",
+    "verificacion",
+    "redaccion",
+];
+
+/// RON-021: los investigadores, en su orden, y los puestos que guardó la ronda al abrirse; None si es anterior a
+/// PART-081.
+pub fn consejo_guardado(ronda: &Hecho) -> Option<(Vec<String>, RolesElegidos)> {
+    let lista = |campo: &str| match ronda.valor(campo) {
+        Value::List(l) => l
+            .iter()
+            .filter_map(|v| match v {
+                Value::Text(t) => t.as_str().map(String::from),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let texto = |campo: &str| ronda.texto(campo).and_then(Text::as_str);
+    let investigadores = lista("investigadores");
+    let verificadores = lista("verificadores");
+    let v = |n: usize| verificadores.get(n).map_or("", String::as_str);
+    let roles = RolesElegidos::new(texto("integrador")?, v(0), v(1), texto("redactor")?)
+        .con_verificador3(v(2));
+    (!investigadores.is_empty()).then_some((investigadores, roles))
 }
 
 fn campo<'a>(o: &'a [(Text, Value)], nombre: &str) -> Option<&'a Value> {

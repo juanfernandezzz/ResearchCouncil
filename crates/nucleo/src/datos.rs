@@ -253,11 +253,11 @@ mod pruebas {
         for (fuente, esperado) in [
             (
                 PROMPT_REVISION_PARES,
-                "5a91616d9e6359a0a5855a7b792a780ab38a1fb5d154f304661aace7d940e1e6",
+                "aa08f6a10dafd5c8bcc515805ce26b19e32f5e199ae54eb34b157078df215f97",
             ),
             (
                 PROMPT_INTEGRADOR,
-                "00e2d32c00ad8973627e056b068407f5a16dcf5021b55e506f54eced16fc50f9",
+                "e84012654dea0b74ec122f30a26e0e6139a04642fcd642f56e6b94233a63dcaf",
             ),
             (
                 PROMPT_VERIFICADOR,
@@ -265,7 +265,7 @@ mod pruebas {
             ),
             (
                 PROMPT_REDACTOR,
-                "69a8c74b6baf3bcc32211205f0155e92353b09a5f4fdd59789cb4b430a30b33e",
+                "895440ea7a7b1b2e4d026eb0569ef7914599d4f32fce4f168e5595bb5b6aaf6f",
             ),
         ] {
             assert_eq!(sha256(fuente), esperado);

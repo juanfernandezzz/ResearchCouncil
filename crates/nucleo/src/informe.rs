@@ -135,8 +135,11 @@ pub struct InformeFinalInput {
     pub integridad_entrega: String,
     /// PART-032 (D52.3): «Lo que se pegó», ya armada; si hay, reemplaza la línea de integridad de entrega.
     pub pegados: Option<String>,
-    /// PART-033 (B2): una línea por aviso de captura, tras la integridad de entrega.
-    pub avisos_captura: Vec<String>,
+    /// INF-019: las versiones de la app y del motor que armaron el informe.
+    pub armado_con: Option<String>,
+    /// Tras la integridad de entrega, un párrafo por aviso: la búsqueda declarada (INF-020), los de captura
+    /// (PART-033, B2) y el del registro (REG-019).
+    pub avisos: Vec<String>,
     /// RON-020: quién salió de la ronda, una línea por cada uno, al final de «Condiciones de la ronda».
     pub retiros: Vec<String>,
     pub semilla: Text,
@@ -165,6 +168,7 @@ const ENCABEZADO_REDACCION: &str = "## Respuesta a la pregunta (aporte del redac
 const ENCABEZADO_RESCATE: &str = "## Qué conviene rescatar";
 const ENCABEZADO_VERIFICACION: &str =
     "## Verificación de fuentes (aporte de un modelo con búsqueda, no verificado por el consejo)";
+const ENCABEZADO_COMPARACION: &str = "## Dónde no coinciden los verificadores";
 const ENCABEZADO_PUNTOS_CIEGOS: &str =
     "## Puntos ciegos y preguntas derivadas (aporte del verificador)";
 const SIN_INFORME_INTEGRADOR: &str = "No se capturo informe del integrador para esta ronda.";
@@ -568,6 +572,121 @@ fn secciones_verificacion(
     r
 }
 
+/// INF-018 (PART-090): qué dijo cada verificador de cada hallazgo de la tabla. Primero lo que está en disputa, después
+/// aquello en que no dijeron lo mismo y al final lo demás, cada grupo en el orden de la tabla.
+fn comparar_verificadores(
+    verificaciones: &[VerificacionParaInforme],
+    hallazgos: &[HallazgoResuelto],
+) -> Vec<Text> {
+    let mut filas: Vec<(u8, &HallazgoResuelto, Vec<String>)> = hallazgos
+        .iter()
+        .filter_map(|h| {
+            let dijo: Vec<Vec<&str>> = verificaciones
+                .iter()
+                .map(|v| {
+                    let suyos = || {
+                        v.items
+                            .iter()
+                            .filter(|i| i.hallazgo_id.as_str() == Some(h.codigo.as_str()))
+                    };
+                    [
+                        ("CONFIRMA", "confirma"),
+                        ("CONTRADICE", "contradice"),
+                        ("NO_ENCONTRADA", "no encontró fuente"),
+                    ]
+                    .into_iter()
+                    .filter(|(c, _)| suyos().any(|i| i.correspondencia == *c))
+                    .map(|(_, t)| t)
+                    .collect()
+                })
+                .collect();
+            let alguno = |t: &str| dijo.iter().any(|d| d.contains(&t));
+            let grupo = match () {
+                _ if dijo.iter().all(Vec::is_empty) => return None,
+                _ if alguno("confirma") && alguno("contradice") => 0,
+                _ if dijo.iter().any(|d| *d != dijo[0]) => 1,
+                _ => 2,
+            };
+            let celdas = dijo
+                .iter()
+                .map(|d| match d.is_empty() {
+                    true => "no lo revisó".to_string(),
+                    false => d.join(" y "),
+                })
+                .collect();
+            Some((grupo, h, celdas))
+        })
+        .collect();
+    if filas.is_empty() {
+        return Vec::new();
+    }
+    filas.sort_by_key(|f| f.0);
+    let en_disputa: Vec<&str> = filas
+        .iter()
+        .filter(|f| f.0 == 0)
+        .map(|f| f.1.codigo.as_str())
+        .collect();
+    let mut r: Vec<Text> = vec![
+        ENCABEZADO_COMPARACION.into(),
+        "".into(),
+        "La app armó esta tabla con lo que escribió cada verificador. No dice quién tiene razón."
+            .into(),
+        "".into(),
+        if en_disputa.is_empty() {
+            "Ningún hallazgo tiene una fuente a favor y otra en contra.".into()
+        } else {
+            format!(
+                "En disputa, con una fuente a favor y otra en contra: {}.",
+                en_disputa.join(", ")
+            )
+            .into()
+        },
+        "".into(),
+        format!(
+            "| Hallazgo | {} |",
+            verificaciones
+                .iter()
+                .map(|v| provider_name(&v.verificador_id))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        )
+        .into(),
+        format!("|---|{}", "---|".repeat(verificaciones.len())).into(),
+    ];
+    r.extend(filas.iter().map(|(_, h, celdas)| {
+        T::de("| **")
+            .s(&h.codigo)
+            .s("** ")
+            .t(&en_una_celda(&h.descripcion))
+            .s(&format!(" | {} |", celdas.join(" | ")))
+            .0
+    }));
+    r.push("".into());
+    r
+}
+
+/// Una celda de tabla de Markdown: en una línea y con la barra escapada.
+fn en_una_celda(t: &Text) -> Text {
+    let mut r = Text::with_capacity(t.as_bytes().len() + 8);
+    for tramo in t
+        .as_bytes()
+        .split_inclusive(|c| matches!(c, b'|' | b'\n' | b'\r'))
+    {
+        match tramo.split_last() {
+            Some((b'|', antes)) => {
+                r.push_wtf8(antes);
+                r.push_str("\\|");
+            }
+            Some((b'\n' | b'\r', antes)) => {
+                r.push_wtf8(antes);
+                r.push_str(" ");
+            }
+            _ => r.push_wtf8(tramo),
+        }
+    }
+    r
+}
+
 /// InformeFinal.Armar: el .md del informe, en el orden de INF-002.
 pub fn armar(input: &InformeFinalInput) -> Text {
     let p = input.partes;
@@ -717,6 +836,12 @@ pub fn armar(input: &InformeFinalInput) -> Text {
         partes.extend([ENCABEZADO_RESCATE.into(), "".into(), r, "".into()]);
     }
     let dos = input.verificaciones.len() > 1;
+    if dos && p.verificaciones {
+        partes.extend(comparar_verificadores(
+            &input.verificaciones,
+            &input.hallazgos,
+        ));
+    }
     // PART-045: las P# válidas son las de la tabla «Condiciones de la ronda».
     let codigos: Vec<&str> = input
         .condiciones
@@ -798,6 +923,14 @@ pub fn armar(input: &InformeFinalInput) -> Text {
         "".into(),
         format!("Conversación: {}", input.conversacion_id).into(),
         format!("Ronda: {}", input.ronda_id).into(),
+    ]);
+    partes.extend(
+        input
+            .armado_con
+            .iter()
+            .map(|v| format!("Armado con {v}").into()),
+    );
+    partes.extend([
         "".into(),
         format!("Integrador de esta ronda: {integrador}").into(),
         "".into(),
@@ -829,7 +962,7 @@ pub fn armar(input: &InformeFinalInput) -> Text {
         );
         partes.extend([l.into(), "".into()]);
     }
-    for l in &input.avisos_captura {
+    for l in &input.avisos {
         partes.extend([Text::from(l.as_str()), "".into()]);
     }
     partes.push(T::de("**Semilla de la ronda:** ").t(&input.semilla).0);
@@ -839,10 +972,13 @@ pub fn armar(input: &InformeFinalInput) -> Text {
     for l in &input.retiros {
         partes.extend(["".into(), Text::from(l.as_str())]);
     }
-    // RON-020: son siete, menos quien salió de la ronda sin haber respondido.
     let respuestas = match input.condiciones.len() {
-        n @ 2..=6 if !input.retiros.is_empty() => ["dos", "tres", "cuatro", "cinco", "seis"][n - 2],
-        _ => "siete",
+        n @ 2..=12 => [
+            "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once",
+            "doce",
+        ][n - 2]
+            .to_string(),
+        n => n.to_string(),
     };
     partes.extend([
         "".into(),
@@ -1228,7 +1364,8 @@ pub(crate) mod pruebas {
                 .collect(),
             integridad_entrega: st(campo(e, "integridadEntrega")),
             pegados: None,
-            avisos_captura: Vec::new(),
+            armado_con: None,
+            avisos: Vec::new(),
             retiros: Vec::new(),
             semilla: tx(campo(e, "semilla")),
             proveedores_cargados_incompletos: opc(e, "proveedoresCargadosIncompletos").map(strs),
@@ -1398,7 +1535,7 @@ pub(crate) mod pruebas {
     fn informe_trae_los_avisos_de_captura() {
         assert!(!armar_caso(0).contains("enlace de descarga"));
         let mut e = de_entrada(&casos()[0].0);
-        e.avisos_captura = vec![
+        e.avisos = vec![
             "Claude (Investigación): la respuesta traía un archivo o un enlace de descarga.".into(),
         ];
         let t = armar(&e).to_string_lossy().into_owned();
@@ -1438,6 +1575,101 @@ pub(crate) mod pruebas {
         let t = armar(&e).to_string_lossy().into_owned();
         let condiciones = t.find("## Condiciones de la ronda").unwrap();
         assert!(t[condiciones..].contains(linea), "{t}");
+    }
+
+    // INF-018 (PART-090): lo que dijo cada verificador de cada hallazgo, lo que está en disputa primero.
+    #[test]
+    fn informe_compara_a_los_verificadores_hallazgo_por_hallazgo() {
+        let mut e = de_entrada(&casos()[0].0);
+        let hallazgo = |c: &str, d: &str| HallazgoResuelto {
+            codigo: c.into(),
+            descripcion: d.into(),
+            ..e.hallazgos[0].clone()
+        };
+        e.hallazgos = vec![
+            hallazgo("H1", "Los dos lo confirman"),
+            hallazgo("H2", "Uno solo lo encontró"),
+            hallazgo("H3", "Trae una | barra\ny un salto"),
+            hallazgo("H4", "Nadie lo miró"),
+            hallazgo("H5", "Se contradice solo"),
+        ];
+        let v = |id: &str, dicho: &[(&str, &str)]| VerificacionParaInforme {
+            verificador_id: id.into(),
+            aviso_sin_comprobar: None,
+            items: dicho
+                .iter()
+                .map(|(h, c)| ItemVerificacion {
+                    correspondencia: c.to_string(),
+                    tipos_fuente: vec![],
+                    tipos_no_reconocidos: vec![],
+                    formato_anterior: false,
+                    hallazgo_id: (*h).into(),
+                    descripcion: None,
+                    url: None,
+                    comprobacion: String::new(),
+                    texto: "".into(),
+                    sostiene: None,
+                })
+                .collect(),
+            puntos_ciegos: vec![],
+            preguntas: vec![],
+        };
+        e.verificaciones = vec![
+            v(
+                "glm",
+                &[
+                    ("H1", "CONFIRMA"),
+                    ("H2", "CONFIRMA"),
+                    ("H3", "CONFIRMA"),
+                    ("H5", "CONTRADICE"),
+                    ("H5", "CONFIRMA"),
+                    ("H5", "CONFIRMA"),
+                    ("H99", "CONFIRMA"),
+                ],
+            ),
+            v(
+                "qwen",
+                &[
+                    ("H3", "CONTRADICE"),
+                    ("H1", "CONFIRMA"),
+                    ("H2", "NO_ENCONTRADA"),
+                ],
+            ),
+        ];
+        let t = armar(&e).to_string_lossy().into_owned();
+        let tabla = t
+            .split("## Dónde no coinciden los verificadores\n\n")
+            .nth(1)
+            .and_then(|r| r.split("\n\n## Verificación de fuentes").next())
+            .unwrap_or_else(|| panic!("sin la sección:\n{t}"));
+        assert_eq!(
+            tabla,
+            "La app armó esta tabla con lo que escribió cada verificador. No dice quién tiene razón.\n\
+             \n\
+             En disputa, con una fuente a favor y otra en contra: H3, H5.\n\
+             \n\
+             | Hallazgo | GLM | Qwen |\n\
+             |---|---|---|\n\
+             | **H3** Trae una \\| barra y un salto | confirma | contradice |\n\
+             | **H5** Se contradice solo | confirma y contradice | no lo revisó |\n\
+             | **H2** Uno solo lo encontró | confirma | no encontró fuente |\n\
+             | **H1** Los dos lo confirman | confirma | confirma |"
+        );
+        e.verificaciones[0]
+            .items
+            .retain(|i| i.correspondencia == "CONFIRMA" && i.hallazgo_id != Text::from("H3"));
+        assert!(
+            armar(&e)
+                .to_string_lossy()
+                .contains("\nNingún hallazgo tiene una fuente a favor y otra en contra.\n")
+        );
+        // Con un solo verificador no hay qué comparar, y sin las verificaciones en el informe tampoco va.
+        let titulo = "Dónde no coinciden";
+        let mut uno = e.clone();
+        uno.verificaciones.truncate(1);
+        assert!(!armar(&uno).to_string_lossy().contains(titulo));
+        e.partes = Partes::NINGUNA;
+        assert!(!armar(&e).to_string_lossy().contains(titulo));
     }
 
     // INF-004: las marcas de integridad se quitan y se declaran.

@@ -8,6 +8,7 @@ mod diagnostico;
 #[cfg(test)]
 mod guarda;
 mod hilo;
+mod instancia;
 mod interfaz;
 mod lector;
 mod pruebainterfaz;
@@ -338,6 +339,7 @@ fn con_interfaz(o: interfaz::Opciones, prueba: Option<Prueba>) -> i32 {
     registrar_panicos(&o.datos);
     diagnostico::iniciar(&o.datos);
     let actualizar = o.actualizar;
+    let datos = o.datos.clone();
     let i = match interfaz::Interfaz::armar(o) {
         Ok(i) => i,
         Err(e) => {
@@ -349,6 +351,19 @@ fn con_interfaz(o: interfaz::Opciones, prueba: Option<Prueba>) -> i32 {
     if actualizar {
         actualizador::iniciar(&i.ui);
     }
+    // ARR-014: la ventana lleva la marca de su carpeta de datos, para que otra app la traiga al frente.
+    let ui = i.ui.as_weak();
+    let _ = slint::spawn_local(async move {
+        for _ in 0..200 {
+            let Some(ui) = ui.upgrade() else { return };
+            if let Some(h) = lector::hwnd_de(ui.window()) {
+                return instancia::marcar(h, &datos);
+            }
+            if chatcog::sleep(Duration::from_millis(50)).await.is_err() {
+                return;
+            }
+        }
+    });
     // PART-040: el evento «inicio» del diagnóstico, con la ventana ya mostrada (antes su tamaño es 0).
     let ui = i.ui.as_weak();
     slint::Timer::single_shot(Duration::from_millis(1500), move || {
@@ -468,6 +483,10 @@ fn area_de_trabajo() -> Option<((i32, i32), f32)> {
 }
 
 fn normal(datos: PathBuf, paginas_de_prueba: bool, actualizar: bool) -> i32 {
+    // ARR-014: se conserva hasta que la app termina.
+    let Ok(_unica) = instancia::abrir(&datos) else {
+        return 0;
+    };
     con_interfaz(
         interfaz::Opciones {
             datos,
