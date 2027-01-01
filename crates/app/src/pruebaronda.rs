@@ -1531,6 +1531,8 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
         "(() => { const r = [...document.querySelectorAll('.respuesta')].pop(); const a = document.createElement('a'); a.href = 'blob:https://chatcog.test/informe'; a.setAttribute('download', 'informe.pdf'); a.textContent = 'informe.pdf'; r.append(a); return 'ok'; })()",
     )
     .await?;
+    // Los de las rondas anteriores (CAP-020) ya están en el registro: aquí se miran los que agrega esta captura.
+    let de_antes = de_tipo(&hechos(i).await, "aviso-captura").len();
     i.capturar(vec!["chatgpt".into(), "gemini".into(), "claude".into()])
         .await;
     // PART-037 (C5): una recaptura no vuelve a abrir la ventana de las partes.
@@ -1544,6 +1546,7 @@ async fn recorrido(a: &mut Anotador, i: &Rc<Interfaz>, salida: &Path) -> Result<
     // PART-051: los avisos de los archivos tienen su propia aserción.
     let avisos: Vec<(String, Option<i64>, bool)> = de_tipo(&h, "aviso-captura")
         .into_iter()
+        .skip(de_antes)
         .filter(|x| texto_de(x, "archivos").is_none())
         .map(|x| {
             (
