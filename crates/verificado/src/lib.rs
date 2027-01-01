@@ -1,12 +1,16 @@
 //! D97: la lógica central que decide el anonimato y los roles de una ronda, demostrada con Verus en el CI
-//! (`cargo verus verify`). Compila también con un `cargo build` normal: lo verificado es lo que se embarca.
+//! (`cargo verus verify`). Un `cargo build` normal compila estas mismas líneas y no ve nada de Verus: lo verificado es
+//! lo que se embarca (ADR-0015).
 
+// Verus pone sus atributos en los while, que en el Rust estable no aceptan macros.
+#![cfg_attr(verus_only, feature(proc_macro_hygiene))]
+
+#[cfg(verus_only)]
 use vstd::prelude::*;
-
-verus! {
 
 /// Un paso de mulberry32 (Math.imul y >>> de JS son la aritmética de u32 con desborde): el estado nuevo y la
 /// salida, que antes se dividía por 2^32 en f64.
+#[cfg_attr(verus_only, verus_spec)]
 pub fn mulberry32(estado: u32) -> (u32, u32) {
     let a = estado.wrapping_add(0x6d2b79f5);
     let mut t = a;
@@ -17,15 +21,17 @@ pub fn mulberry32(estado: u32) -> (u32, u32) {
 
 /// floor(t / 2^32 · (i + 1)) en enteros: (t · (i + 1)) >> 32. Es lo mismo que en f64 porque con i < 2^21 el
 /// producto queda bajo 2^53 y f64 lo representa exacto.
-fn indice(t: u32, i: usize) -> (j: usize)
+#[cfg_attr(verus_only, verus_spec(j =>
     requires
         i < 0x20_0000,
     ensures
         j <= i,
-{
+))]
+fn indice(t: u32, i: usize) -> usize {
     let k: u64 = (i + 1) as u64;
     let tt: u64 = t as u64;
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         assert((tt as int) * (k as int) < 0x1_0000_0000 * (k as int)) by (nonlinear_arith)
             requires
                 0 <= tt < 0x1_0000_0000,
@@ -33,7 +39,8 @@ fn indice(t: u32, i: usize) -> (j: usize)
         ;
     }
     let x: u64 = tt * k;
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         assert(x >> 32u64 == x / 0x1_0000_0000) by (bit_vector);
         assert((x as int) / 0x1_0000_0000 < k as int) by (nonlinear_arith)
             requires
@@ -42,6 +49,9 @@ fn indice(t: u32, i: usize) -> (j: usize)
     }
     (x >> 32u64) as usize
 }
+
+#[cfg(verus_only)]
+verus! {
 
 /// La posición de x después de cambiar las de i y j.
 spec fn trueque(x: int, i: int, j: int) -> int {
@@ -54,32 +64,36 @@ spec fn trueque(x: int, i: int, j: int) -> int {
     }
 }
 
+} // verus!
+
 /// PART-062 (AC2): Fisher-Yates con mulberry32 sobre 0..n, siempre en el mismo orden de sorteos. Da una
 /// permutación de 0..n: el largo es n, cada valor es menor que n y no hay repetidos. Verus demuestra la
 /// permutación; que el orden no cambie lo prueba barajar_indices_da_lo_mismo_que_la_version_f64.
-pub fn barajar_indices(n: usize, semilla: u32) -> (r: Vec<usize>)
+#[cfg_attr(verus_only, verus_spec(r =>
     requires
         n < 0x20_0000,
     ensures
         r@.len() == n,
         forall|k: int| 0 <= k < n ==> #[trigger] r@[k] < n,
         forall|a: int, b: int| 0 <= a < n && 0 <= b < n && a != b ==> #[trigger] r@[a] != #[trigger] r@[b],
-{
+))]
+pub fn barajar_indices(n: usize, semilla: u32) -> Vec<usize> {
     let mut r: Vec<usize> = Vec::new();
     let mut k: usize = 0;
-    while k < n
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             k <= n,
             r@.len() == k,
             forall|m: int| 0 <= m < k ==> #[trigger] r@[m] as int == m,
         decreases n - k,
-    {
+    ))]
+    while k < n {
         r.push(k);
         k += 1;
     }
     let mut estado = semilla;
     let mut i = n;
-    while i > 1
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             i <= n,
             n < 0x20_0000,
@@ -87,17 +101,19 @@ pub fn barajar_indices(n: usize, semilla: u32) -> (r: Vec<usize>)
             forall|k: int| 0 <= k < n ==> #[trigger] r@[k] < n,
             forall|a: int, b: int| 0 <= a < n && 0 <= b < n && a != b ==> #[trigger] r@[a] != #[trigger] r@[b],
         decreases i,
-    {
+    ))]
+    while i > 1 {
         i -= 1;
         let (nuevo, t) = mulberry32(estado);
         estado = nuevo;
         let j = indice(t, i);
-        let ghost antes = r@;
-        let ri = r[i];
-        let rj = r[j];
-        r.set(i, rj);
-        r.set(j, ri);
-        proof {
+        #[cfg(verus_only)]
+        proof_decl! {
+            let ghost antes = r@;
+        }
+        r.swap(i, j);
+        #[cfg(verus_only)]
+        proof! {
             assert forall|a: int| 0 <= a < n implies #[trigger] r@[a] == antes[trueque(a, i as int, j as int)]
                 && 0 <= trueque(a, i as int, j as int) < n by {}
             assert forall|a: int, b: int| 0 <= a < n && 0 <= b < n && a != b implies #[trigger] r@[a]
@@ -113,17 +129,18 @@ pub fn barajar_indices(n: usize, semilla: u32) -> (r: Vec<usize>)
 
 /// PART-062 (AC3), RON-003 e INV-RON-001 sobre índices: los índices libres (no ocupados por un rol), en su orden.
 /// Ningún índice ocupado está, todo índice libre está y el orden de entrada se conserva.
-pub fn libres(ocupado: &[bool]) -> (r: Vec<usize>)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < ocupado@.len() && !ocupado@[r@[k] as int],
         forall|i: int|
             0 <= i < ocupado@.len() && !#[trigger] ocupado@[i] ==> exists|k: int|
                 0 <= k < r@.len() && #[trigger] r@[k] as int == i,
         forall|a: int, b: int| 0 <= a < b < r@.len() ==> #[trigger] r@[a] < #[trigger] r@[b],
-{
+))]
+pub fn libres(ocupado: &[bool]) -> Vec<usize> {
     let mut r: Vec<usize> = Vec::new();
     let mut i: usize = 0;
-    while i < ocupado.len()
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             i <= ocupado@.len(),
             forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] < i && !ocupado@[r@[k] as int],
@@ -132,12 +149,17 @@ pub fn libres(ocupado: &[bool]) -> (r: Vec<usize>)
                     0 <= k < r@.len() && #[trigger] r@[k] as int == m,
             forall|a: int, b: int| 0 <= a < b < r@.len() ==> #[trigger] r@[a] < #[trigger] r@[b],
         decreases ocupado@.len() - i,
-    {
-        let ghost antes = r@;
+    ))]
+    while i < ocupado.len() {
+        #[cfg(verus_only)]
+        proof_decl! {
+            let ghost antes = r@;
+        }
         if !ocupado[i] {
             r.push(i);
         }
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert forall|m: int| 0 <= m < i + 1 && !#[trigger] ocupado@[m] implies exists|k: int|
                 0 <= k < r@.len() && #[trigger] r@[k] as int == m by {
                 if m < i {
@@ -158,25 +180,30 @@ pub fn libres(ocupado: &[bool]) -> (r: Vec<usize>)
 /// va a su propio destino y todo archivo de otro investigador va; lo que pasó el anonimato y entra en el tope de la
 /// página lo decide después filtrar_para_la_pagina. Verus demuestra el filtro; las posiciones las calcula
 /// Puerta::adjuntos_para y las prueba su test de nucleo.
-pub fn van_al_destino(duenos: &[usize], destino: usize) -> (van: Vec<bool>)
+#[cfg_attr(verus_only, verus_spec(van =>
     ensures
         van@.len() == duenos@.len(),
         forall|i: int| 0 <= i < duenos@.len() ==> (#[trigger] van@[i] <==> duenos@[i] != destino),
-{
+))]
+pub fn van_al_destino(duenos: &[usize], destino: usize) -> Vec<bool> {
     let mut van: Vec<bool> = Vec::new();
     let mut i: usize = 0;
-    while i < duenos.len()
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             i <= duenos@.len(),
             van@.len() == i,
             forall|k: int| 0 <= k < i ==> (#[trigger] van@[k] <==> duenos@[k] != destino),
         decreases duenos@.len() - i,
-    {
+    ))]
+    while i < duenos.len() {
         van.push(duenos[i] != destino);
         i += 1;
     }
     van
 }
+
+#[cfg(verus_only)]
+verus! {
 
 // ------------------------------------------------------------------ parseo (PART-063)
 
@@ -188,34 +215,48 @@ pub open spec fn blanco(c: u16) -> bool {
         == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
 }
 
+} // verus!
+
 /// PART-063 (AC1): blanco, en ejecución.
 // Verus no admite RangeInclusive::contains: las comparaciones van a mano.
 #[allow(clippy::manual_range_contains)]
-pub fn es_blanco(c: u16) -> (r: bool)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         r == blanco(c),
-{
-    (0x9 <= c && c <= 0xd) || c == 0x20 || c == 0xa0 || c == 0x1680 || (0x2000 <= c && c <= 0x200a) || c
-        == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+))]
+pub fn es_blanco(c: u16) -> bool {
+    (0x9 <= c && c <= 0xd)
+        || c == 0x20
+        || c == 0xa0
+        || c == 0x1680
+        || (0x2000 <= c && c <= 0x200a)
+        || c == 0x2028
+        || c == 0x2029
+        || c == 0x202f
+        || c == 0x205f
+        || c == 0x3000
+        || c == 0xfeff
 }
 
 /// PART-063 (AC1): desde i, el primer índice que no es blanco, o el largo. No pasa del largo (salvo que i ya
 /// estuviera fuera, y entonces lo devuelve tal cual) y todo lo que salta es blanco.
-pub fn saltar_blancos(s: &[u16], i: usize) -> (r: usize)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         i > s@.len() ==> r == i,
         i <= s@.len() ==> i <= r <= s@.len() && (forall|k: int| i <= k < r ==> blanco(#[trigger] s@[k])) && (r
             < s@.len() ==> !blanco(s@[r as int])),
-{
+))]
+pub fn saltar_blancos(s: &[u16], i: usize) -> usize {
     let mut r = i;
-    while r < s.len() && es_blanco(s[r])
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             i <= r,
             i > s@.len() ==> r == i,
             i <= s@.len() ==> r <= s@.len(),
             forall|k: int| i <= k < r ==> blanco(#[trigger] s@[k]),
         decreases s@.len() - r,
-    {
+    ))]
+    while r < s.len() && es_blanco(s[r]) {
         r += 1;
     }
     r
@@ -223,35 +264,42 @@ pub fn saltar_blancos(s: &[u16], i: usize) -> (r: usize)
 
 /// PART-063 (AC1), Js.Trim: el trozo [i, j) de s sin los blancos de los extremos. Lo que quita es blanco y el
 /// trozo, si no está vacío, no empieza ni termina en blanco.
-pub fn trim(s: &[u16]) -> (r: (usize, usize))
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         r.0 <= r.1 <= s@.len(),
         forall|k: int| 0 <= k < r.0 ==> blanco(#[trigger] s@[k]),
         forall|k: int| r.1 <= k < s@.len() ==> blanco(#[trigger] s@[k]),
         r.0 < r.1 ==> !blanco(s@[r.0 as int]) && !blanco(s@[r.1 - 1]),
-{
+))]
+pub fn trim(s: &[u16]) -> (usize, usize) {
     let i = saltar_blancos(s, 0);
     let mut j = s.len();
-    while j > i && es_blanco(s[j - 1])
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             i <= j <= s@.len(),
             forall|k: int| j <= k < s@.len() ==> blanco(#[trigger] s@[k]),
         decreases j,
-    {
+    ))]
+    while j > i && es_blanco(s[j - 1]) {
         j -= 1;
     }
     (i, j)
 }
+
+#[cfg(verus_only)]
+verus! {
 
 /// La aguja está en t desde p.
 pub open spec fn esta_en(t: Seq<u16>, aguja: Seq<u16>, p: int) -> bool {
     0 <= p && p + aguja.len() <= t.len() && t.subrange(p, p + aguja.len()) == aguja
 }
 
+} // verus!
+
 /// PART-063 (AC2), IndexOf ordinal desde `desde`: si devuelve una posición, la aguja está ahí y no está antes,
 /// desde `desde`; si no devuelve nada, la aguja no está desde ese punto. Con una aguja vacía devuelve `desde`, aunque
 /// pase del largo (como el IndexOf de antes).
-pub fn buscar(t: &[u16], aguja: &[u16], desde: usize) -> (r: Option<usize>)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         aguja@.len() == 0 ==> r == Some(desde),
         aguja@.len() > 0 ==> (match r {
@@ -259,7 +307,8 @@ pub fn buscar(t: &[u16], aguja: &[u16], desde: usize) -> (r: Option<usize>)
                 desde <= q < p ==> !esta_en(t@, aguja@, q)),
             None => forall|q: int| desde <= q ==> !esta_en(t@, aguja@, q),
         }),
-{
+))]
+pub fn buscar(t: &[u16], aguja: &[u16], desde: usize) -> Option<usize> {
     if aguja.is_empty() {
         return Some(desde);
     }
@@ -269,38 +318,43 @@ pub fn buscar(t: &[u16], aguja: &[u16], desde: usize) -> (r: Option<usize>)
         return None;
     }
     let mut p = desde;
-    while p <= n - aguja.len()
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             n == t@.len(),
             desde <= p,
             0 < aguja@.len() <= t@.len(),
             forall|q: int| desde <= q < p ==> !esta_en(t@, aguja@, q),
         decreases t@.len() - p,
-    {
+    ))]
+    while p <= n - aguja.len() {
         let mut k: usize = 0;
-        while k < aguja.len() && t[p + k] == aguja[k]
+        #[cfg_attr(verus_only, verus_spec(
             invariant
                 n == t@.len(),
                 k <= aguja@.len(),
                 p + aguja@.len() <= t@.len(),
                 forall|m: int| 0 <= m < k ==> t@[p + m] == #[trigger] aguja@[m],
             decreases aguja@.len() - k,
-        {
+        ))]
+        while k < aguja.len() && t[p + k] == aguja[k] {
             k += 1;
         }
         if k == aguja.len() {
-            proof {
+            #[cfg(verus_only)]
+            proof! {
                 assert(t@.subrange(p as int, p + aguja@.len()) =~= aguja@);
             }
             return Some(p);
         }
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(t@.subrange(p as int, p + aguja@.len())[k as int] == t@[p + k]);
             assert(!esta_en(t@, aguja@, p as int));
         }
         p += 1;
     }
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         assert forall|q: int| desde <= q implies !esta_en(t@, aguja@, q) by {
             if q >= p {
                 assert(q + aguja@.len() > t@.len());
@@ -310,15 +364,20 @@ pub fn buscar(t: &[u16], aguja: &[u16], desde: usize) -> (r: Option<usize>)
     None
 }
 
+#[cfg(verus_only)]
+verus! {
+
 /// En [a, b) de t no empieza el separador.
 pub open spec fn sin_separador(t: Seq<u16>, separador: Seq<u16>, a: int, b: int) -> bool {
     forall|q: int| #![trigger esta_en(t, separador, q)] a <= q < b ==> !esta_en(t, separador, q)
 }
 
+} // verus!
+
 /// PART-063 (AC3), String.Split ordinal por un separador no vacío: los trozos [a, b) de t. Unidos con el
 /// separador rehacen t (el primero empieza en 0, el último termina en el largo y entre un trozo y el siguiente
 /// está el separador) y en ningún trozo empieza el separador.
-pub fn partir(t: &[u16], separador: &[u16]) -> (r: Vec<(usize, usize)>)
+#[cfg_attr(verus_only, verus_spec(r =>
     requires
         separador@.len() > 0,
     ensures
@@ -337,10 +396,11 @@ pub fn partir(t: &[u16], separador: &[u16]) -> (r: Vec<(usize, usize)>)
             #![trigger r@[k]]
             0 <= k < r@.len() - 1 ==> esta_en(t@, separador@, r@[k].1 as int) && r@[k + 1].0 == r@[k].1
                 + separador@.len(),
-{
+))]
+pub fn partir(t: &[u16], separador: &[u16]) -> Vec<(usize, usize)> {
     let mut r: Vec<(usize, usize)> = Vec::new();
     let mut desde: usize = 0;
-    loop
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             separador@.len() > 0,
             desde <= t@.len(),
@@ -360,16 +420,22 @@ pub fn partir(t: &[u16], separador: &[u16]) -> (r: Vec<(usize, usize)>)
                 0 <= k < r@.len() - 1 ==> esta_en(t@, separador@, r@[k].1 as int) && r@[k + 1].0 == r@[k].1
                     + separador@.len(),
         decreases t@.len() - desde,
-    {
+    ))]
+    loop {
         let encontrado = buscar(t, separador, desde);
         let fin = encontrado.unwrap_or(t.len());
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(desde <= fin <= t@.len());
             assert(sin_separador(t@, separador@, desde as int, fin as int));
         }
-        let ghost antes = r@;
+        #[cfg(verus_only)]
+        proof_decl! {
+            let ghost antes = r@;
+        }
         r.push((desde, fin));
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(r@[r@.len() - 1] == (desde, fin));
             if antes.len() > 0 {
                 assert(r@[0] == antes[0]);
@@ -399,13 +465,16 @@ pub fn partir(t: &[u16], separador: &[u16]) -> (r: Vec<(usize, usize)>)
         match encontrado {
             Some(_) => {
                 desde = fin + separador.len();
-            },
+            }
             None => {
                 return r;
-            },
+            }
         }
     }
 }
+
+#[cfg(verus_only)]
+verus! {
 
 /// El salto \r?\n ocupa [a, b) de s.
 pub open spec fn salto_en(s: Seq<u16>, a: int, b: int) -> bool {
@@ -530,19 +599,25 @@ proof fn lema_lineas(s: Seq<u16>, salto: Seq<u16>, p: Seq<(usize, usize)>, r: Se
     }
 }
 
+} // verus!
+
 /// Quita el \r final de cada trozo [a, b) de s, salvo del último.
-fn quitar_cr_final(s: &[u16], trozos: Vec<(usize, usize)>) -> (r: Vec<(usize, usize)>)
+#[cfg_attr(verus_only, verus_spec(r =>
     requires
         forall|k: int| #![trigger trozos@[k]] 0 <= k < trozos@.len() ==> trozos@[k].1 <= s@.len(),
     ensures
         r@.len() == trozos@.len(),
         forall|k: int| #![trigger r@[k]] 0 <= k < r@.len() ==> r@[k] == sin_cr_final(s@, trozos@, k),
-{
-    let ghost p = trozos@;
+))]
+fn quitar_cr_final(s: &[u16], trozos: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    #[cfg(verus_only)]
+    proof_decl! {
+        let ghost p = trozos@;
+    }
     let mut r = trozos;
     let n = r.len();
     let mut j: usize = 0;
-    while j < n
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             n == p.len(),
             r@.len() == n,
@@ -551,18 +626,21 @@ fn quitar_cr_final(s: &[u16], trozos: Vec<(usize, usize)>) -> (r: Vec<(usize, us
             forall|k: int| #![trigger r@[k]] 0 <= k < j ==> r@[k] == sin_cr_final(s@, p, k),
             forall|k: int| #![trigger r@[k]] j <= k < n ==> r@[k] == p[k],
         decreases n - j,
-    {
+    ))]
+    while j < n {
         let trozo = r[j];
         let a = trozo.0;
         let b = trozo.1;
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(r@[j as int] == p[j as int]);
             assert(b <= s@.len());
         }
         if j + 1 < n && a < b && s[b - 1] == 13 {
             r[j] = (a, b - 1);
         }
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(r@[j as int] == sin_cr_final(s@, p, j as int));
         }
         j += 1;
@@ -576,7 +654,7 @@ fn quitar_cr_final(s: &[u16], trozos: Vec<(usize, usize)>) -> (r: Vec<(usize, us
 /// Son los trozos de partir por \n, sin su \r final salvo en el último (E1 de la Serie E: A).
 // vec! no tiene spec en vstd: el separador se arma con push.
 #[allow(clippy::vec_init_then_push)]
-pub fn lineas(s: &[u16]) -> (r: Vec<(usize, usize)>)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         r@.len() > 0,
         r@[0].0 == 0,
@@ -588,17 +666,25 @@ pub fn lineas(s: &[u16]) -> (r: Vec<(usize, usize)>)
             #![trigger r@[k]]
             0 <= k < r@.len() - 1 ==> salto_en(s@, r@[k].1 as int, r@[k + 1].0 as int) && (r@[k + 1].0 == r@[k].1
                 + 1 ==> r@[k].0 == r@[k].1 || s@[r@[k].1 - 1] != 13),
-{
+))]
+pub fn lineas(s: &[u16]) -> Vec<(usize, usize)> {
     let mut salto: Vec<u16> = Vec::with_capacity(1);
     salto.push(10);
     let trozos = partir(s, salto.as_slice());
-    let ghost p = trozos@;
+    #[cfg(verus_only)]
+    proof_decl! {
+        let ghost p = trozos@;
+    }
     let r = quitar_cr_final(s, trozos);
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         lema_lineas(s@, salto@, p, r@);
     }
     r
 }
+
+#[cfg(verus_only)]
+verus! {
 
 /// En [a, b) de s hay dos \n o más.
 #[verifier::opaque]
@@ -708,11 +794,13 @@ proof fn lema_tramo_sin_corte(s: Seq<u16>, desde: int, i: int, fin: int)
     }
 }
 
+} // verus!
+
 /// PART-063 (AC3), SeparadorDeParrafos.Split: los párrafos [a, b) de s, cortados en cada tramo en blanco con dos
 /// saltos o más. Unidos con sus cortes rehacen s (el primero empieza en 0, el último termina en el largo y entre
 /// uno y el siguiente hay un corte) y ningún párrafo contiene un corte. Cada corte es el tramo en blanco entero:
 /// antes y después de él no hay blanco.
-pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         r@.len() > 0,
         r@[0].0 == 0,
@@ -728,14 +816,16 @@ pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
                 #![trigger r@[k]]
                 0 <= k < r@.len() - 1 ==> corte(s@, r@[k].1 as int, r@[k + 1].0 as int) && (r@[k].1 == 0
                     || !blanco(s@[r@[k].1 - 1])) && (r@[k + 1].0 == s@.len() || !blanco(s@[r@[k + 1].0 as int])),
-{
+))]
+pub fn parrafos(s: &[u16]) -> Vec<(usize, usize)> {
     let mut r: Vec<(usize, usize)> = Vec::new();
     let mut desde: usize = 0;
     let mut i: usize = 0;
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         lema_sin_corte_vacio(s@, 0);
     }
-    while i < s.len()
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             desde <= i <= s@.len(),
             0 < i < s@.len() && blanco(s@[i as int]) ==> !blanco(s@[i - 1]),
@@ -757,14 +847,18 @@ pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
                 0 <= k < r@.len() - 1 ==> corte(s@, r@[k].1 as int, r@[k + 1].0 as int) && (r@[k].1 == 0
                     || !blanco(s@[r@[k].1 - 1])) && (r@[k + 1].0 == s@.len() || !blanco(s@[r@[k + 1].0 as int])),
         decreases s@.len() - i,
-    {
+    ))]
+    while i < s.len() {
         if es_blanco(s[i]) {
             let fin = saltar_blancos(s, i);
             // ¿Hay dos \n en el tramo [i, fin)?
             let mut saltos: usize = 0;
-            let ghost mut primero: int = i as int;
+            #[cfg(verus_only)]
+            proof_decl! {
+                let ghost mut primero: int = i as int;
+            }
             let mut k: usize = i;
-            while k < fin && saltos < 2
+            #[cfg_attr(verus_only, verus_spec(
                 invariant
                     i <= k <= fin <= s@.len(),
                     saltos <= 2,
@@ -773,9 +867,11 @@ pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
                         i <= p < k && p != primero ==> #[trigger] s@[p] != 10,
                     saltos == 2 ==> dos_saltos(s@, i as int, fin as int),
                 decreases fin - k,
-            {
+            ))]
+            while k < fin && saltos < 2 {
                 if s[k] == 10 {
-                    proof {
+                    #[cfg(verus_only)]
+                    proof! {
                         if saltos == 0 {
                             primero = k as int;
                         } else {
@@ -787,9 +883,13 @@ pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
                 k += 1;
             }
             if saltos == 2 {
-                let ghost antes = r@;
+                #[cfg(verus_only)]
+                proof_decl! {
+                    let ghost antes = r@;
+                }
                 r.push((desde, i));
-                proof {
+                #[cfg(verus_only)]
+                proof! {
                     lema_es_corte(s@, i as int, fin as int);
                     lema_sin_corte_vacio(s@, fin as int);
                     assert(r@[r@.len() - 1] == (desde, i));
@@ -819,22 +919,28 @@ pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
                 }
                 desde = fin;
             } else {
-                proof {
+                #[cfg(verus_only)]
+                proof! {
                     lema_no_dos_saltos(s@, i as int, fin as int, primero, saltos as int);
                     lema_tramo_sin_corte(s@, desde as int, i as int, fin as int);
                 }
             }
             i = fin;
         } else {
-            proof {
+            #[cfg(verus_only)]
+            proof! {
                 lema_sigue_sin_corte(s@, desde as int, i as int);
             }
             i += 1;
         }
     }
-    let ghost antes = r@;
+    #[cfg(verus_only)]
+    proof_decl! {
+        let ghost antes = r@;
+    }
     r.push((desde, s.len()));
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         assert(r@[r@.len() - 1].0 == desde && r@[r@.len() - 1].1 == s@.len());
         if antes.len() > 0 {
             assert(r@[0] == antes[0]);
@@ -862,6 +968,9 @@ pub fn parrafos(s: &[u16]) -> (r: Vec<(usize, usize)>)
     }
     r
 }
+
+#[cfg(verus_only)]
+verus! {
 
 /// Cuántas veces está c en [a, b) de s.
 pub open spec fn cuenta(s: Seq<u16>, c: u16, a: int, b: int) -> int
@@ -927,10 +1036,12 @@ pub open spec fn sin_barra(l: Seq<u16>, a: int, b: int) -> bool {
     no_esta(l, 124, a, b)
 }
 
+} // verus!
+
 /// PART-063 (AC4), Parseos.SplitCampos: exactamente esperados(n) campos [a, b) de l separados por "|", el
 /// último con el resto. Devuelve Some justo cuando l tiene al menos esperados(n) - 1 barras; entonces los campos,
 /// unidos con sus barras, rehacen l y ninguno antes del último tiene una barra.
-pub fn campos(l: &[u16], n: usize) -> (r: Option<Vec<(usize, usize)>>)
+#[cfg_attr(verus_only, verus_spec(r =>
     ensures
         match r {
             Some(v) => cuenta(l@, 124, 0, l@.len() as int) >= esperados(n) - 1 && v@.len() == esperados(n)
@@ -945,11 +1056,12 @@ pub fn campos(l: &[u16], n: usize) -> (r: Option<Vec<(usize, usize)>>)
                 )),
             None => cuenta(l@, 124, 0, l@.len() as int) < esperados(n) - 1,
         },
-{
+))]
+pub fn campos(l: &[u16], n: usize) -> Option<Vec<(usize, usize)>> {
     let mut r: Vec<(usize, usize)> = Vec::with_capacity(n);
     let mut desde: usize = 0;
     let mut j: usize = 1;
-    while j < n
+    #[cfg_attr(verus_only, verus_spec(
         invariant
             1 <= j,
             n == 0 ==> j == 1,
@@ -971,35 +1083,45 @@ pub fn campos(l: &[u16], n: usize) -> (r: Option<Vec<(usize, usize)>>)
                 #![trigger r@[k]]
                 0 <= k < r@.len() - 1 ==> l@[r@[k].1 as int] == 124 && r@[k + 1].0 == r@[k].1 + 1,
         decreases n - j,
-    {
+    ))]
+    while j < n {
         let mut p = desde;
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             lema_no_esta_vacio(l@, 124, desde as int);
         }
-        while p < l.len() && l[p] != 124
+        #[cfg_attr(verus_only, verus_spec(
             invariant
                 desde <= p <= l@.len(),
                 sin_barra(l@, desde as int, p as int),
             decreases l@.len() - p,
-        {
-            proof {
+        ))]
+        while p < l.len() && l[p] != 124 {
+            #[cfg(verus_only)]
+            proof! {
                 lema_sigue_no_esta(l@, 124, desde as int, p as int);
             }
             p += 1;
         }
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             lema_cuenta_cero(l@, 124, desde as int, p as int);
             lema_cuenta_suma(l@, 124, 0, desde as int, p as int);
         }
         if p == l.len() {
             return None;
         }
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(cuenta(l@, 124, 0, p + 1) == cuenta(l@, 124, 0, p as int) + 1);
         }
-        let ghost antes = r@;
+        #[cfg(verus_only)]
+        proof_decl! {
+            let ghost antes = r@;
+        }
         r.push((desde, p));
-        proof {
+        #[cfg(verus_only)]
+        proof! {
             assert(r@[r@.len() - 1] == (desde, p));
             if antes.len() > 0 {
                 assert(r@[0] == antes[0]);
@@ -1027,9 +1149,13 @@ pub fn campos(l: &[u16], n: usize) -> (r: Option<Vec<(usize, usize)>>)
         desde = p + 1;
         j += 1;
     }
-    let ghost antes = r@;
+    #[cfg(verus_only)]
+    proof_decl! {
+        let ghost antes = r@;
+    }
     r.push((desde, l.len()));
-    proof {
+    #[cfg(verus_only)]
+    proof! {
         lema_cuenta_suma(l@, 124, 0, desde as int, l@.len() as int);
         lema_cuenta_no_negativa(l@, 124, desde as int, l@.len() as int);
         assert(r@[r@.len() - 1].0 == desde && r@[r@.len() - 1].1 == l@.len());
@@ -1056,5 +1182,3 @@ pub fn campos(l: &[u16], n: usize) -> (r: Option<Vec<(usize, usize)>>)
     }
     Some(r)
 }
-
-} // verus!
